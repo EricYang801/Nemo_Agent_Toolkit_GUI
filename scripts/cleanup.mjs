@@ -24,7 +24,7 @@ let removedFiles = 0;
 let prunedRecents = 0;
 
 function shouldRemoveDir(name) {
-  return REMOVABLE_DIR_NAMES.has(name) || name.startsWith(".next.stale.");
+  return REMOVABLE_DIR_NAMES.has(name) || name.startsWith(".next.stale.") || name.endsWith(".egg-info");
 }
 
 function shouldRemoveFile(name) {
