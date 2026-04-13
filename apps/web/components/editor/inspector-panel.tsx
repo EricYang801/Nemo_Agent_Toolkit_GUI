@@ -33,6 +33,296 @@ const toolSchema = z.object({
 
 type ToolSchemaValues = z.infer<typeof toolSchema>;
 
+type ConfigBlockSection = "general" | "eval" | "memory" | "retrievers" | "embedders";
+
+type ConfigBlockFieldKind = "string" | "number" | "boolean" | "csv";
+
+interface ConfigBlockFieldDefinition {
+  key: string;
+  label: string;
+  path: string[];
+  kind: ConfigBlockFieldKind;
+  placeholder?: string;
+}
+
+const CONFIG_BLOCK_SECTIONS: ConfigBlockSection[] = [
+  "general",
+  "eval",
+  "memory",
+  "retrievers",
+  "embedders",
+];
+
+const CONFIG_BLOCK_SECTION_LABELS: Record<ConfigBlockSection, string> = {
+  general: "General",
+  eval: "Eval",
+  memory: "Memory",
+  retrievers: "Retrievers",
+  embedders: "Embedders",
+};
+
+const CONFIG_BLOCK_FIELD_DEFINITIONS: Record<ConfigBlockSection, ConfigBlockFieldDefinition[]> = {
+  general: [
+    {
+      key: "phoenixType",
+      label: "Phoenix Type",
+      path: ["telemetry", "tracing", "phoenix", "_type"],
+      kind: "string",
+      placeholder: "phoenix",
+    },
+    {
+      key: "phoenixEndpoint",
+      label: "Phoenix Endpoint",
+      path: ["telemetry", "tracing", "phoenix", "endpoint"],
+      kind: "string",
+      placeholder: "http://localhost:6006/v1/traces",
+    },
+    {
+      key: "phoenixProject",
+      label: "Phoenix Project",
+      path: ["telemetry", "tracing", "phoenix", "project"],
+      kind: "string",
+      placeholder: "nat_workflow_editor",
+    },
+  ],
+  eval: [
+    {
+      key: "enabled",
+      label: "Enabled",
+      path: ["enabled"],
+      kind: "boolean",
+    },
+    {
+      key: "judgeLlm",
+      label: "Judge LLM",
+      path: ["judge_llm"],
+      kind: "string",
+      placeholder: "support_llm",
+    },
+    {
+      key: "sampleSize",
+      label: "Sample Size",
+      path: ["sample_size"],
+      kind: "number",
+      placeholder: "20",
+    },
+    {
+      key: "metrics",
+      label: "Metrics (comma separated)",
+      path: ["metrics"],
+      kind: "csv",
+      placeholder: "faithfulness, answer_relevance",
+    },
+  ],
+  memory: [
+    {
+      key: "enabled",
+      label: "Enabled",
+      path: ["enabled"],
+      kind: "boolean",
+    },
+    {
+      key: "provider",
+      label: "Provider",
+      path: ["provider"],
+      kind: "string",
+      placeholder: "in_memory",
+    },
+    {
+      key: "namespace",
+      label: "Namespace",
+      path: ["namespace"],
+      kind: "string",
+      placeholder: "default",
+    },
+    {
+      key: "maxTurns",
+      label: "Max Turns",
+      path: ["max_turns"],
+      kind: "number",
+      placeholder: "8",
+    },
+  ],
+  retrievers: [
+    {
+      key: "defaultType",
+      label: "Default Retriever Type",
+      path: ["default", "_type"],
+      kind: "string",
+      placeholder: "vector",
+    },
+    {
+      key: "defaultIndex",
+      label: "Index Name",
+      path: ["default", "index_name"],
+      kind: "string",
+      placeholder: "knowledge_base",
+    },
+    {
+      key: "defaultTopK",
+      label: "Top K",
+      path: ["default", "top_k"],
+      kind: "number",
+      placeholder: "5",
+    },
+  ],
+  embedders: [
+    {
+      key: "defaultType",
+      label: "Default Embedder Type",
+      path: ["default", "_type"],
+      kind: "string",
+      placeholder: "nim_embedder",
+    },
+    {
+      key: "defaultModel",
+      label: "Model Name",
+      path: ["default", "model_name"],
+      kind: "string",
+      placeholder: "nvidia/nv-embedqa-e5-v5",
+    },
+    {
+      key: "dimensions",
+      label: "Dimensions",
+      path: ["default", "dimensions"],
+      kind: "number",
+      placeholder: "1024",
+    },
+  ],
+};
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function cloneRecord(source: Record<string, unknown>): Record<string, unknown> {
+  const clone: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(source)) {
+    if (isRecord(value)) {
+      clone[key] = cloneRecord(value);
+      continue;
+    }
+    if (Array.isArray(value)) {
+      clone[key] = [...value];
+      continue;
+    }
+    clone[key] = value;
+  }
+  return clone;
+}
+
+function getPathValue(source: Record<string, unknown>, path: string[]): unknown {
+  let cursor: unknown = source;
+  for (const segment of path) {
+    if (!isRecord(cursor)) {
+      return undefined;
+    }
+    cursor = cursor[segment];
+  }
+  return cursor;
+}
+
+function setPathValue(
+  source: Record<string, unknown>,
+  path: string[],
+  value: unknown,
+): Record<string, unknown> {
+  const next = cloneRecord(source);
+  let cursor = next;
+
+  for (const segment of path.slice(0, -1)) {
+    const current = cursor[segment];
+    if (!isRecord(current)) {
+      cursor[segment] = {};
+    }
+    cursor = cursor[segment] as Record<string, unknown>;
+  }
+
+  cursor[path[path.length - 1]] = value;
+  return next;
+}
+
+function deletePathValue(source: Record<string, unknown>, path: string[]): Record<string, unknown> {
+  const next = cloneRecord(source);
+  const stack: Array<{ parent: Record<string, unknown>; key: string }> = [];
+  let cursor: Record<string, unknown> = next;
+
+  for (const segment of path.slice(0, -1)) {
+    const current = cursor[segment];
+    if (!isRecord(current)) {
+      return next;
+    }
+    stack.push({ parent: cursor, key: segment });
+    cursor = current;
+  }
+
+  delete cursor[path[path.length - 1]];
+
+  for (let index = stack.length - 1; index >= 0; index -= 1) {
+    const item = stack[index];
+    const candidate = item.parent[item.key];
+    if (isRecord(candidate) && Object.keys(candidate).length === 0) {
+      delete item.parent[item.key];
+      continue;
+    }
+    break;
+  }
+
+  return next;
+}
+
+function readFieldValue(source: Record<string, unknown>, path: string[], kind: ConfigBlockFieldKind) {
+  const value = getPathValue(source, path);
+  if (kind === "csv") {
+    if (Array.isArray(value)) {
+      return value.map((entry) => String(entry)).join(", ");
+    }
+    return "";
+  }
+  if (kind === "boolean") {
+    return Boolean(value);
+  }
+  if (kind === "number") {
+    return typeof value === "number" ? String(value) : "";
+  }
+  return typeof value === "string" ? value : "";
+}
+
+function applyFieldValue(
+  source: Record<string, unknown>,
+  field: ConfigBlockFieldDefinition,
+  rawValue: string | boolean,
+): Record<string, unknown> {
+  if (field.kind === "boolean") {
+    return setPathValue(source, field.path, Boolean(rawValue));
+  }
+
+  if (field.kind === "number") {
+    const numericValue = Number(rawValue);
+    if (!Number.isFinite(numericValue)) {
+      return deletePathValue(source, field.path);
+    }
+    return setPathValue(source, field.path, numericValue);
+  }
+
+  if (field.kind === "csv") {
+    const entries = String(rawValue)
+      .split(",")
+      .map((item) => item.trim())
+      .filter(Boolean);
+    if (entries.length === 0) {
+      return deletePathValue(source, field.path);
+    }
+    return setPathValue(source, field.path, entries);
+  }
+
+  const nextValue = String(rawValue).trim();
+  if (!nextValue) {
+    return deletePathValue(source, field.path);
+  }
+  return setPathValue(source, field.path, nextValue);
+}
+
 const configFieldOrder: Record<string, string[]> = {
   workflowRoot: [
     "_type",
@@ -112,6 +402,19 @@ export function InspectorPanel() {
   const nodeIssues = validationIssues.filter(
     (issue) => issue.node_id === selectedNode?.id || issue.path?.includes(selectedNode?.name ?? ""),
   );
+
+  const configBlockSectionKey =
+    selectedNode?.type === "configBlock"
+      ? String(selectedNode.metadata.origin_section ?? selectedNode.name).trim().toLowerCase()
+      : null;
+  const typedConfigSection = CONFIG_BLOCK_SECTIONS.find((section) => section === configBlockSectionKey) ?? null;
+  const typedConfigFields = typedConfigSection
+    ? CONFIG_BLOCK_FIELD_DEFINITIONS[typedConfigSection]
+    : [];
+  const phoenixTracingEnabled =
+    typedConfigSection === "general" &&
+    selectedNode?.type === "configBlock" &&
+    isRecord(getPathValue(selectedNode.config, ["telemetry", "tracing", "phoenix"]));
 
   const toolForm = useForm<ToolSchemaValues>({
     resolver: zodResolver(toolSchema),
@@ -283,35 +586,141 @@ export function InspectorPanel() {
           ) : null}
 
           {selectedNode.type === "configBlock" ? (
-            <section className="space-y-3">
-              <label className="block text-xs font-medium uppercase tracking-wide text-muted">
-                Origin Section
-              </label>
-              <Input
-                value={String(selectedNode.metadata.origin_section ?? selectedNode.name)}
-                onChange={(event) =>
-                  void updateNode(selectedNode.id, (node) => ({
-                    ...node,
-                    metadata: {
-                      ...node.metadata,
-                      origin_section: event.target.value,
-                    },
-                    name: event.target.value,
-                  }))
-                }
-              />
-              <label className="block text-xs font-medium uppercase tracking-wide text-muted">
-                JSON Payload
-              </label>
-              <JsonFieldEditor
-                value={selectedNode.config}
-                onChange={(value) =>
-                  void updateNode(selectedNode.id, (node) => ({
-                    ...node,
-                    config: value,
-                  }))
-                }
-              />
+            <section className="space-y-4">
+              <div className="space-y-1.5">
+                <label className="block text-xs font-medium uppercase tracking-wide text-muted">
+                  Origin Section
+                </label>
+                <Input
+                  value={String(selectedNode.metadata.origin_section ?? selectedNode.name)}
+                  onChange={(event) =>
+                    void updateNode(selectedNode.id, (node) => ({
+                      ...node,
+                      metadata: {
+                        ...node.metadata,
+                        origin_section: event.target.value,
+                      },
+                      name: event.target.value,
+                    }))
+                  }
+                />
+                <p className="text-xs text-muted">
+                  Known sections: {CONFIG_BLOCK_SECTIONS.join(", ")}
+                </p>
+              </div>
+
+              {typedConfigSection ? (
+                <div className="space-y-3 rounded-md border border-line bg-black/10 px-3 py-3">
+                  <div className="flex items-center justify-between">
+                    <p className="text-xs font-medium uppercase tracking-wide text-muted">
+                      {CONFIG_BLOCK_SECTION_LABELS[typedConfigSection]} Fields
+                    </p>
+                    <Badge>{typedConfigSection}</Badge>
+                  </div>
+
+                  {typedConfigSection === "general" ? (
+                    <label className="flex items-center gap-2 rounded-md border border-line/70 px-3 py-2 text-sm">
+                      <input
+                        type="checkbox"
+                        checked={phoenixTracingEnabled}
+                        onChange={(event) => {
+                          const nextConfig = event.target.checked
+                            ? setPathValue(
+                                selectedNode.config,
+                                ["telemetry", "tracing", "phoenix", "_type"],
+                                "phoenix",
+                              )
+                            : deletePathValue(selectedNode.config, [
+                                "telemetry",
+                                "tracing",
+                                "phoenix",
+                              ]);
+                          void updateNode(selectedNode.id, (node) => ({
+                            ...node,
+                            config: nextConfig,
+                          }));
+                        }}
+                      />
+                      Enable Phoenix Tracing block
+                    </label>
+                  ) : null}
+
+                  {typedConfigFields
+                    .filter(
+                      (field) =>
+                        typedConfigSection !== "general" ||
+                        phoenixTracingEnabled ||
+                        field.path[0] !== "telemetry",
+                    )
+                    .map((field) => {
+                      const currentValue = readFieldValue(selectedNode.config, field.path, field.kind);
+                      if (field.kind === "boolean") {
+                        return (
+                          <label
+                            key={field.key}
+                            className="flex items-center gap-2 rounded-md border border-line/70 px-3 py-2 text-sm"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={Boolean(currentValue)}
+                              onChange={(event) => {
+                                const nextConfig = applyFieldValue(
+                                  selectedNode.config,
+                                  field,
+                                  event.target.checked,
+                                );
+                                void updateNode(selectedNode.id, (node) => ({
+                                  ...node,
+                                  config: nextConfig,
+                                }));
+                              }}
+                            />
+                            {field.label}
+                          </label>
+                        );
+                      }
+
+                      return (
+                        <div key={field.key} className="space-y-1.5">
+                          <label className="block text-xs font-medium uppercase tracking-wide text-muted">
+                            {field.label}
+                          </label>
+                          <Input
+                            type={field.kind === "number" ? "number" : "text"}
+                            placeholder={field.placeholder}
+                            value={String(currentValue)}
+                            onChange={(event) => {
+                              const nextConfig = applyFieldValue(
+                                selectedNode.config,
+                                field,
+                                event.target.value,
+                              );
+                              void updateNode(selectedNode.id, (node) => ({
+                                ...node,
+                                config: nextConfig,
+                              }));
+                            }}
+                          />
+                        </div>
+                      );
+                    })}
+                </div>
+              ) : null}
+
+              <div className="space-y-1.5">
+                <label className="block text-xs font-medium uppercase tracking-wide text-muted">
+                  Raw JSON Payload
+                </label>
+                <JsonFieldEditor
+                  value={selectedNode.config}
+                  onChange={(value) =>
+                    void updateNode(selectedNode.id, (node) => ({
+                      ...node,
+                      config: value,
+                    }))
+                  }
+                />
+              </div>
             </section>
           ) : null}
 

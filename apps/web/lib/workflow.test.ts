@@ -73,4 +73,30 @@ describe("createNodeFromComponent", () => {
     expect(node.metadata.origin_section).toBe("functions");
     expect(node.config._type).toBe("custom_tool");
   });
+
+  it("uses origin section as config-block default name", () => {
+    const component: ComponentDefinition = {
+      id: "general-config",
+      label: "General Settings",
+      category: "Advanced / Optional",
+      description: "General optional section",
+      node_type: "configBlock",
+      defaults: {
+        origin_section: "general",
+        telemetry: {
+          tracing: {
+            phoenix: {
+              _type: "phoenix",
+            },
+          },
+        },
+      },
+    };
+
+    const node = createNodeFromComponent(component, [], undefined, () => "config-fixed-id");
+
+    expect(node.id).toBe("config-fixed-id");
+    expect(node.name).toBe("general");
+    expect(node.metadata.origin_section).toBe("general");
+  });
 });

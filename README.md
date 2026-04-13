@@ -11,6 +11,7 @@ uv pip install "nvidia-nat"
 - validation with syntax/schema/logical issues
 - test runs through either `nat` CLI or an existing NAT API server
 - custom Python tool skeleton generation
+- section-aware optional block editing for `general`, `eval`, `memory`, `retrievers`, and `embedders`
 - packaged examples and local project persistence
 
 It now includes a Groq-ready LLM preset that uses NAT's `openai` provider against `https://api.groq.com/openai/v1`.

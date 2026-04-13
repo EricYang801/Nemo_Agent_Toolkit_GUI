@@ -55,7 +55,7 @@ export function createNodeFromComponent(
           ? `tool_${index}`
           : component.node_type === "prompt"
             ? "System Prompt"
-            : `config_${index}`;
+            : String(component.defaults.origin_section ?? `config_${index}`);
 
   return {
     id: idFactory(component.node_type),

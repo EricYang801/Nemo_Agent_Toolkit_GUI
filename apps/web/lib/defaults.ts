@@ -74,6 +74,79 @@ export const fallbackCatalog: ComponentDefinition[] = [
       origin_section: "general",
     },
   },
+  {
+    id: "general-config",
+    label: "General Settings",
+    category: "Advanced / Optional",
+    description: "Structured template for the general section.",
+    node_type: "configBlock",
+    defaults: {
+      origin_section: "general",
+      telemetry: {
+        tracing: {
+          phoenix: {
+            _type: "phoenix",
+            endpoint: "http://localhost:6006/v1/traces",
+            project: "nat_workflow_editor",
+          },
+        },
+      },
+    },
+  },
+  {
+    id: "eval-config",
+    label: "Eval Settings",
+    category: "Advanced / Optional",
+    description: "Structured template for the eval section.",
+    node_type: "configBlock",
+    defaults: {
+      origin_section: "eval",
+      enabled: true,
+      metrics: ["faithfulness", "answer_relevance"],
+      sample_size: 20,
+    },
+  },
+  {
+    id: "memory-config",
+    label: "Memory Settings",
+    category: "Advanced / Optional",
+    description: "Structured template for the memory section.",
+    node_type: "configBlock",
+    defaults: {
+      origin_section: "memory",
+      enabled: true,
+      provider: "in_memory",
+      max_turns: 8,
+    },
+  },
+  {
+    id: "retrievers-config",
+    label: "Retriever Settings",
+    category: "Advanced / Optional",
+    description: "Structured template for the retrievers section.",
+    node_type: "configBlock",
+    defaults: {
+      origin_section: "retrievers",
+      default: {
+        _type: "vector",
+        top_k: 5,
+      },
+    },
+  },
+  {
+    id: "embedders-config",
+    label: "Embedder Settings",
+    category: "Advanced / Optional",
+    description: "Structured template for the embedders section.",
+    node_type: "configBlock",
+    defaults: {
+      origin_section: "embedders",
+      default: {
+        _type: "nim_embedder",
+        model_name: "nvidia/nv-embedqa-e5-v5",
+      },
+    },
+  },
 ];
 
 export const fallbackExamples: ProjectSummary[] = [

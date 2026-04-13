@@ -1,11 +1,209 @@
 from __future__ import annotations
 
 from collections import Counter
+from typing import Any
 
 from ruamel.yaml.error import MarkedYAMLError
 
 from app.models import IssueSeverity, NodeType, ValidationIssue, WorkflowDocument
 from app.services.workflow_codec import document_from_yaml, document_to_yaml
+
+RECOGNIZED_OPTIONAL_SECTIONS = {"general", "eval", "memory", "retrievers", "embedders"}
+
+
+def _is_mapping(value: Any) -> bool:
+    return isinstance(value, dict)
+
+
+def _add_optional_type_issue(
+    issues: list[ValidationIssue],
+    *,
+    section: str,
+    key: str,
+    expected: str,
+    node_id: str,
+) -> None:
+    issues.append(
+        ValidationIssue(
+            severity=IssueSeverity.WARNING,
+            message=f"`{section}.{key}` should be {expected}.",
+            path=f"{section}.{key}",
+            node_id=node_id,
+            category="schema",
+        )
+    )
+
+
+def _validate_optional_config_block(
+    section: str, payload: dict[str, Any], node_id: str
+) -> list[ValidationIssue]:
+    issues: list[ValidationIssue] = []
+
+    if section == "general":
+        telemetry = payload.get("telemetry")
+        if telemetry is not None and not _is_mapping(telemetry):
+            _add_optional_type_issue(
+                issues,
+                section=section,
+                key="telemetry",
+                expected="an object",
+                node_id=node_id,
+            )
+            return issues
+
+        tracing = telemetry.get("tracing") if _is_mapping(telemetry) else None
+        if tracing is not None and not _is_mapping(tracing):
+            _add_optional_type_issue(
+                issues,
+                section=section,
+                key="telemetry.tracing",
+                expected="an object",
+                node_id=node_id,
+            )
+            return issues
+
+        phoenix = tracing.get("phoenix") if _is_mapping(tracing) else None
+        if phoenix is not None and not _is_mapping(phoenix):
+            _add_optional_type_issue(
+                issues,
+                section=section,
+                key="telemetry.tracing.phoenix",
+                expected="an object",
+                node_id=node_id,
+            )
+            return issues
+
+        if _is_mapping(phoenix):
+            if "_type" in phoenix and not isinstance(phoenix.get("_type"), str):
+                _add_optional_type_issue(
+                    issues,
+                    section=section,
+                    key="telemetry.tracing.phoenix._type",
+                    expected="a string",
+                    node_id=node_id,
+                )
+            if "endpoint" in phoenix and not isinstance(phoenix.get("endpoint"), str):
+                _add_optional_type_issue(
+                    issues,
+                    section=section,
+                    key="telemetry.tracing.phoenix.endpoint",
+                    expected="a string",
+                    node_id=node_id,
+                )
+            if "project" in phoenix and not isinstance(phoenix.get("project"), str):
+                _add_optional_type_issue(
+                    issues,
+                    section=section,
+                    key="telemetry.tracing.phoenix.project",
+                    expected="a string",
+                    node_id=node_id,
+                )
+
+        return issues
+
+    if section == "eval":
+        enabled = payload.get("enabled")
+        if enabled is not None and not isinstance(enabled, bool):
+            _add_optional_type_issue(
+                issues,
+                section=section,
+                key="enabled",
+                expected="a boolean",
+                node_id=node_id,
+            )
+
+        metrics = payload.get("metrics")
+        if metrics is not None:
+            if not isinstance(metrics, list) or not all(isinstance(item, str) for item in metrics):
+                _add_optional_type_issue(
+                    issues,
+                    section=section,
+                    key="metrics",
+                    expected="a list of strings",
+                    node_id=node_id,
+                )
+
+        sample_size = payload.get("sample_size")
+        if sample_size is not None and not isinstance(sample_size, (int, float)):
+            _add_optional_type_issue(
+                issues,
+                section=section,
+                key="sample_size",
+                expected="a number",
+                node_id=node_id,
+            )
+
+        return issues
+
+    if section == "memory":
+        enabled = payload.get("enabled")
+        if enabled is not None and not isinstance(enabled, bool):
+            _add_optional_type_issue(
+                issues,
+                section=section,
+                key="enabled",
+                expected="a boolean",
+                node_id=node_id,
+            )
+
+        provider = payload.get("provider")
+        if provider is not None and not isinstance(provider, str):
+            _add_optional_type_issue(
+                issues,
+                section=section,
+                key="provider",
+                expected="a string",
+                node_id=node_id,
+            )
+
+        max_turns = payload.get("max_turns")
+        if max_turns is not None and not isinstance(max_turns, (int, float)):
+            _add_optional_type_issue(
+                issues,
+                section=section,
+                key="max_turns",
+                expected="a number",
+                node_id=node_id,
+            )
+
+        return issues
+
+    if section in {"retrievers", "embedders"}:
+        default = payload.get("default")
+        if default is not None and not _is_mapping(default):
+            _add_optional_type_issue(
+                issues,
+                section=section,
+                key="default",
+                expected="an object",
+                node_id=node_id,
+            )
+            return issues
+
+        if _is_mapping(default):
+            if "_type" in default and not isinstance(default.get("_type"), str):
+                _add_optional_type_issue(
+                    issues,
+                    section=section,
+                    key="default._type",
+                    expected="a string",
+                    node_id=node_id,
+                )
+
+            numeric_key = "top_k" if section == "retrievers" else "dimensions"
+            numeric_value = default.get(numeric_key)
+            if numeric_value is not None and not isinstance(numeric_value, (int, float)):
+                _add_optional_type_issue(
+                    issues,
+                    section=section,
+                    key=f"default.{numeric_key}",
+                    expected="a number",
+                    node_id=node_id,
+                )
+
+        return issues
+
+    return issues
 
 
 def validate_document(document: WorkflowDocument) -> list[ValidationIssue]:
@@ -91,6 +289,16 @@ def validate_document(document: WorkflowDocument) -> list[ValidationIssue]:
                 category="raw-block",
             )
         )
+
+    for node in document.nodes:
+        if node.type != NodeType.CONFIG_BLOCK:
+            continue
+
+        section = str(node.metadata.get("origin_section") or node.name).strip().lower()
+        if section not in RECOGNIZED_OPTIONAL_SECTIONS:
+            continue
+
+        issues.extend(_validate_optional_config_block(section, node.config, node.id))
 
     try:
         document_to_yaml(document)
