@@ -1,0 +1,29 @@
+Metadata-Version: 2.4
+Name: nat-workflow-editor-api
+Version: 0.1.0
+Summary: FastAPI backend for a local-first NeMo Agent Toolkit workflow editor
+Requires-Python: >=3.11
+Description-Content-Type: text/markdown
+Requires-Dist: fastapi<1.0,>=0.115
+Requires-Dist: uvicorn[standard]<1.0,>=0.34
+Requires-Dist: pydantic<3.0,>=2.10
+Requires-Dist: ruamel.yaml<1.0,>=0.18
+Requires-Dist: httpx<0.28,>=0.27
+Provides-Extra: dev
+Requires-Dist: pytest<9.0,>=8.3; extra == "dev"
+Requires-Dist: ruff<1.0,>=0.8; extra == "dev"
+
+# NAT Workflow Editor API
+
+FastAPI backend for the local-first NeMo Agent Toolkit workflow editor.
+
+## Run
+
+```bash
+uv venv .venv
+source .venv/bin/activate
+uv pip install -e ".[dev]"
+uv pip install "nvidia-nat"
+uvicorn app.main:app --reload --port 8000
+```
+

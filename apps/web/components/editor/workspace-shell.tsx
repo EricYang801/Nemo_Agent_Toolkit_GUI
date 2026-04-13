@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 import { Download, Home, Save, ShieldCheck } from "lucide-react";
+import { useShallow } from "zustand/react/shallow";
 
 import { BottomTabs } from "@/components/editor/bottom-tabs";
 import { HomeView } from "@/components/editor/home-view";
@@ -14,15 +15,29 @@ import { Button } from "@/components/ui/button";
 import { useEditorStore } from "@/store/editor-store";
 
 export function WorkspaceShell() {
-  const booting = useEditorStore((state) => state.booting);
-  const activeProject = useEditorStore((state) => state.activeProject);
-  const saving = useEditorStore((state) => state.saving);
-  const syncingYaml = useEditorStore((state) => state.syncingYaml);
-  const loadBootstrap = useEditorStore((state) => state.loadBootstrap);
-  const closeProject = useEditorStore((state) => state.closeProject);
-  const saveProject = useEditorStore((state) => state.saveProject);
-  const validateActive = useEditorStore((state) => state.validateActive);
-  const refreshYaml = useEditorStore((state) => state.refreshYaml);
+  const {
+    booting,
+    activeProject,
+    saving,
+    syncingYaml,
+    loadBootstrap,
+    closeProject,
+    saveProject,
+    validateActive,
+    refreshYaml,
+  } = useEditorStore(
+    useShallow((state) => ({
+      booting: state.booting,
+      activeProject: state.activeProject,
+      saving: state.saving,
+      syncingYaml: state.syncingYaml,
+      loadBootstrap: state.loadBootstrap,
+      closeProject: state.closeProject,
+      saveProject: state.saveProject,
+      validateActive: state.validateActive,
+      refreshYaml: state.refreshYaml,
+    })),
+  );
 
   useEffect(() => {
     void loadBootstrap();

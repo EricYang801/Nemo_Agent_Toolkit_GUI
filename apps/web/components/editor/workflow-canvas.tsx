@@ -3,6 +3,7 @@
 import { memo, useCallback, useMemo, useRef, type DragEvent } from "react";
 import {
   Background,
+  type Connection,
   Controls,
   type Edge as FlowEdge,
   Handle,
@@ -13,6 +14,7 @@ import {
   ReactFlowProvider,
   useReactFlow,
 } from "reactflow";
+import { useShallow } from "zustand/react/shallow";
 
 import type { GraphNode as DomainNode } from "@/lib/types";
 import { nodeAccent, stringifyValue, titleForNodeType } from "@/lib/utils";
@@ -73,15 +75,29 @@ const EMPTY_EDGES: Array<{ id: string; source: string; target: string; label?: s
   [];
 
 function CanvasInner() {
-  const domainNodes = useEditorStore((state) => state.activeProject?.document.nodes ?? EMPTY_NODES);
-  const domainEdges = useEditorStore((state) => state.activeProject?.document.edges ?? EMPTY_EDGES);
-  const selectedNodeId = useEditorStore((state) => state.selectedNodeId);
-  const setSelectedNodeId = useEditorStore((state) => state.setSelectedNodeId);
-  const setNodePosition = useEditorStore((state) => state.setNodePosition);
-  const connectNodes = useEditorStore((state) => state.connectNodes);
-  const removeNode = useEditorStore((state) => state.removeNode);
-  const removeEdge = useEditorStore((state) => state.removeEdge);
-  const addNodeFromComponent = useEditorStore((state) => state.addNodeFromComponent);
+  const {
+    domainNodes,
+    domainEdges,
+    selectedNodeId,
+    setSelectedNodeId,
+    setNodePosition,
+    connectNodes,
+    removeNode,
+    removeEdge,
+    addNodeFromComponent,
+  } = useEditorStore(
+    useShallow((state) => ({
+      domainNodes: state.activeProject?.document.nodes ?? EMPTY_NODES,
+      domainEdges: state.activeProject?.document.edges ?? EMPTY_EDGES,
+      selectedNodeId: state.selectedNodeId,
+      setSelectedNodeId: state.setSelectedNodeId,
+      setNodePosition: state.setNodePosition,
+      connectNodes: state.connectNodes,
+      removeNode: state.removeNode,
+      removeEdge: state.removeEdge,
+      addNodeFromComponent: state.addNodeFromComponent,
+    })),
+  );
   const { screenToFlowPosition } = useReactFlow();
   const nodeCacheRef = useRef<Map<string, FlowNode>>(new Map());
   const edgeCacheRef = useRef<Map<string, FlowEdge>>(new Map());
@@ -155,15 +171,56 @@ function CanvasInner() {
     [addNodeFromComponent, screenToFlowPosition],
   );
 
+  const handleDragOver = useCallback((event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "move";
+  }, []);
+
+  const handleNodeClick = useCallback(
+    (_: unknown, node: FlowNode) => {
+      setSelectedNodeId(node.id);
+    },
+    [setSelectedNodeId],
+  );
+
+  const handlePaneClick = useCallback(() => {
+    setSelectedNodeId(null);
+  }, [setSelectedNodeId]);
+
+  const handleNodeDragStop = useCallback(
+    (_: unknown, node: FlowNode) => {
+      setNodePosition(node.id, node.position);
+    },
+    [setNodePosition],
+  );
+
+  const handleConnect = useCallback(
+    (connection: Connection) => {
+      void connectNodes(connection);
+    },
+    [connectNodes],
+  );
+
+  const handleNodesDelete = useCallback(
+    (deletedNodes: FlowNode[]) => {
+      deletedNodes.forEach((node) => void removeNode(node.id));
+    },
+    [removeNode],
+  );
+
+  const handleEdgesDelete = useCallback(
+    (deletedEdges: FlowEdge[]) => {
+      deletedEdges.forEach((edge) => void removeEdge(edge.id));
+    },
+    [removeEdge],
+  );
+
   if (domainNodes.length === 0) return null;
 
   return (
     <div
       className="relative h-[620px] overflow-hidden rounded-md border border-line bg-surface"
-      onDragOver={(event) => {
-        event.preventDefault();
-        event.dataTransfer.dropEffect = "move";
-      }}
+      onDragOver={handleDragOver}
       onDrop={handleDrop}
     >
       <ReactFlow
@@ -171,18 +228,12 @@ function CanvasInner() {
         edges={edges}
         nodeTypes={nodeTypes}
         fitView
-        onNodeClick={(_, node) => setSelectedNodeId(node.id)}
-        onPaneClick={() => setSelectedNodeId(null)}
-        onNodeDragStop={(_, node) => {
-          setNodePosition(node.id, node.position);
-        }}
-        onConnect={(connection) => void connectNodes(connection)}
-        onNodesDelete={(deletedNodes) => {
-          deletedNodes.forEach((node) => void removeNode(node.id));
-        }}
-        onEdgesDelete={(deletedEdges) => {
-          deletedEdges.forEach((edge) => void removeEdge(edge.id));
-        }}
+        onNodeClick={handleNodeClick}
+        onPaneClick={handlePaneClick}
+        onNodeDragStop={handleNodeDragStop}
+        onConnect={handleConnect}
+        onNodesDelete={handleNodesDelete}
+        onEdgesDelete={handleEdgesDelete}
       >
         <MiniMap
           nodeBorderRadius={4}

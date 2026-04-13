@@ -14,11 +14,12 @@ from app.models import (
     ProjectSummary,
 )
 from app.services.workflow_codec import build_default_document, document_from_yaml, document_to_yaml
+from app.settings import get_settings
 
-REPO_ROOT = Path(__file__).resolve().parents[4]
-WORKSPACE_ROOT = Path((REPO_ROOT / "workspace" / "projects")).resolve()
-EXAMPLES_ROOT = Path((REPO_ROOT / "examples")).resolve()
-RECENTS_FILE = Path((REPO_ROOT / "workspace" / "recent-projects.json")).resolve()
+SETTINGS = get_settings()
+WORKSPACE_ROOT = SETTINGS.workspace_root
+EXAMPLES_ROOT = SETTINGS.examples_root
+RECENTS_FILE = SETTINGS.recents_file
 
 
 def _utc_now_iso() -> str:
@@ -102,7 +103,11 @@ def _record_recent(project: Project) -> None:
     _ensure_workspace()
     recent: list[dict] = []
     if RECENTS_FILE.exists():
-        recent = json.loads(RECENTS_FILE.read_text(encoding="utf-8"))
+        try:
+            payload = json.loads(RECENTS_FILE.read_text(encoding="utf-8"))
+            recent = payload if isinstance(payload, list) else []
+        except json.JSONDecodeError:
+            recent = []
     filtered = [item for item in recent if item.get("id") != project.id]
     filtered.insert(0, _project_summary(project).model_dump())
     RECENTS_FILE.write_text(json.dumps(filtered[:8], ensure_ascii=True, indent=2), encoding="utf-8")
@@ -173,7 +178,21 @@ def list_recent_projects() -> list[ProjectSummary]:
     if not RECENTS_FILE.exists():
         return []
     payload = json.loads(RECENTS_FILE.read_text(encoding="utf-8"))
-    return [ProjectSummary(**item) for item in payload if Path(item["root_path"]).exists()]
+    if not isinstance(payload, list):
+        return []
+
+    kept = [
+        item
+        for item in payload
+        if isinstance(item, dict)
+        and isinstance(item.get("root_path"), str)
+        and Path(item["root_path"]).exists()
+    ]
+
+    if len(kept) != len(payload):
+        RECENTS_FILE.write_text(json.dumps(kept[:8], ensure_ascii=True, indent=2), encoding="utf-8")
+
+    return [ProjectSummary(**item) for item in kept[:8]]
 
 
 def list_example_projects() -> list[ProjectSummary]:

@@ -38,6 +38,7 @@ from app.services.runner import check_server_health, execute_run
 from app.services.tool_generator import generate_tool_skeleton
 from app.services.validation import validate_document, validate_yaml
 from app.services.workflow_codec import document_from_yaml, document_to_yaml
+from app.settings import get_settings
 
 app = FastAPI(
     title="NAT Workflow Editor API",
@@ -45,10 +46,12 @@ app = FastAPI(
     description="Local-first backend for a NeMo Agent Toolkit workflow editor.",
 )
 
+settings = get_settings()
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
+    allow_origins=list(settings.allowed_origins),
+    allow_credentials=settings.cors_allow_credentials,
     allow_methods=["*"],
     allow_headers=["*"],
 )

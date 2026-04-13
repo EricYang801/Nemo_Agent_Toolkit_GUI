@@ -25,6 +25,7 @@ const YAML_SYNC_FAST_DELAY_MS = 180;
 let yamlSyncTimer: ReturnType<typeof globalThis.setTimeout> | null = null;
 let latestYamlRequestId = 0;
 let yamlRequestsInFlight = 0;
+let yamlSyncAbortController: AbortController | null = null;
 
 function clearScheduledYamlSync() {
   if (yamlSyncTimer) {
@@ -33,9 +34,17 @@ function clearScheduledYamlSync() {
   }
 }
 
+function abortInFlightYamlSync() {
+  if (yamlSyncAbortController) {
+    yamlSyncAbortController.abort();
+    yamlSyncAbortController = null;
+  }
+}
+
 function invalidateYamlSyncState() {
   latestYamlRequestId += 1;
   clearScheduledYamlSync();
+  abortInFlightYamlSync();
 }
 
 function scheduleYamlSync(get: () => EditorState, delay = YAML_SYNC_DELAY_MS) {
@@ -326,6 +335,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     const project = get().activeProject;
     if (!project) return;
     clearScheduledYamlSync();
+    abortInFlightYamlSync();
+    const controller = new AbortController();
+    yamlSyncAbortController = controller;
     const requestId = ++latestYamlRequestId;
     yamlRequestsInFlight += 1;
     set({ syncingYaml: true });
@@ -333,7 +345,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       const currentProject = get().activeProject;
       if (!currentProject) return;
       const syncedDocument = syncRootReferences(currentProject.document);
-      const exported = await api.exportWorkflow(syncedDocument);
+      const exported = await api.exportWorkflow(syncedDocument, controller.signal);
       if (requestId !== latestYamlRequestId) {
         return;
       }
@@ -351,12 +363,18 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         get().pushToast({ tone: "info", title: "YAML preview updated" });
       }
     } catch (error) {
+      if (error instanceof Error && error.name === "AbortError") {
+        return;
+      }
       get().pushToast({
         tone: "error",
         title: "YAML export failed",
         detail: error instanceof Error ? error.message : "Unable to export YAML.",
       });
     } finally {
+      if (yamlSyncAbortController === controller) {
+        yamlSyncAbortController = null;
+      }
       yamlRequestsInFlight = Math.max(0, yamlRequestsInFlight - 1);
       if (yamlRequestsInFlight === 0) {
         set({ syncingYaml: false });

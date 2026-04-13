@@ -11,10 +11,13 @@
     "test:web": "npm run test --workspace apps/web",
     "lint:web": "npm run lint --workspace apps/web",
     "format:web": "npm run format --workspace apps/web",
-    "clean:cache": "find . -type d \\( -name '__pycache__' -o -name '.pytest_cache' -o -name '.ruff_cache' -o -name '.mypy_cache' \\) -prune -exec rm -rf {} + && find . -type f \\( -name '*.pyc' -o -name '.DS_Store' \\) -delete",
-    "test:api": "cd apps/api && pytest",
-    "lint:api": "cd apps/api && ruff check .",
-    "format:api": "cd apps/api && ruff format --check ."
+    "clean:cache": "node scripts/cleanup.mjs --mode cache",
+    "clean:workspace": "node scripts/cleanup.mjs --mode workspace",
+    "clean:all": "node scripts/cleanup.mjs --mode full",
+    "setup:api": "cd apps/api && (test -x .venv/bin/python || uv venv .venv) && uv pip install --python .venv/bin/python -e '.[dev]' && uv pip install --python .venv/bin/python nvidia-nat",
+    "test:api": "cd apps/api && .venv/bin/python -m pytest",
+    "lint:api": "cd apps/api && .venv/bin/python -m ruff check .",
+    "format:api": "cd apps/api && .venv/bin/python -m ruff format --check ."
   }
 }
 

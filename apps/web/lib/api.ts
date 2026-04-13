@@ -88,10 +88,11 @@ export const api = {
       body: JSON.stringify(payload),
     });
   },
-  async exportWorkflow(document: WorkflowDocument) {
+  async exportWorkflow(document: WorkflowDocument, signal?: AbortSignal) {
     return request<ExportWorkflowResponse>("/api/workflows/export", {
       method: "POST",
       body: JSON.stringify({ document }),
+      signal,
     });
   },
   async validateWorkflow(payload: { document?: WorkflowDocument; yaml?: string }) {

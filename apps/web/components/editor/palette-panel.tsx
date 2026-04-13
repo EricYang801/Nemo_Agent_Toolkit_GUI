@@ -1,5 +1,6 @@
 "use client";
 
+import { useMemo } from "react";
 import { Boxes, Bot, FileCog, Wrench } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
@@ -17,10 +18,14 @@ export function PalettePanel() {
   const catalog = useEditorStore((state) => state.catalog);
   const addNodeFromComponent = useEditorStore((state) => state.addNodeFromComponent);
 
-  const grouped = catalog.reduce<Record<string, typeof catalog>>((accumulator, component) => {
-    accumulator[component.category] = [...(accumulator[component.category] ?? []), component];
-    return accumulator;
-  }, {});
+  const grouped = useMemo(
+    () =>
+      catalog.reduce<Record<string, typeof catalog>>((accumulator, component) => {
+        accumulator[component.category] = [...(accumulator[component.category] ?? []), component];
+        return accumulator;
+      }, {}),
+    [catalog],
+  );
 
   return (
     <aside className="panel-scroll rounded-md border border-line bg-surface px-4 py-4">

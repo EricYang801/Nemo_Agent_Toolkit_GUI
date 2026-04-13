@@ -11,8 +11,10 @@ import httpx
 from app.models import RunMode, RunRequest, RunResult, ServerHealthRequest, ServerHealthResponse
 from app.services.observability import LocalRunObserver, utc_now
 from app.services.workflow_codec import document_to_yaml
+from app.settings import get_settings
 
-SERVER_HEALTH_CACHE_TTL_SECONDS = 8.0
+SETTINGS = get_settings()
+SERVER_HEALTH_CACHE_TTL_SECONDS = SETTINGS.server_health_cache_ttl_seconds
 _server_health_cache: dict[
     tuple[str, str, tuple[tuple[str, str], ...]], tuple[float, ServerHealthResponse]
 ] = {}
@@ -40,6 +42,8 @@ def _get_cached_server_health(request: ServerHealthRequest) -> ServerHealthRespo
 
 
 def _set_cached_server_health(request: ServerHealthRequest, result: ServerHealthResponse) -> None:
+    if SERVER_HEALTH_CACHE_TTL_SECONDS <= 0:
+        return
     key = _health_cache_key(request)
     _server_health_cache[key] = (
         time.monotonic() + SERVER_HEALTH_CACHE_TTL_SECONDS,
@@ -99,7 +103,10 @@ async def check_server_health(
     route_available: bool | None = None
     hints: list[str] = []
 
-    async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
+    async with httpx.AsyncClient(
+        timeout=SETTINGS.healthcheck_timeout_seconds,
+        follow_redirects=True,
+    ) as client:
         # Common misconfiguration: users pass this editor API URL instead of a NAT server URL.
         try:
             editor_health = await client.get(f"{base_url}/api/health")
@@ -197,7 +204,7 @@ async def _run_via_server(request: RunRequest, observer: LocalRunObserver) -> Ru
         for hint in health.hints:
             observer.on_warning(hint)
 
-        async with httpx.AsyncClient(timeout=60.0) as client:
+        async with httpx.AsyncClient(timeout=SETTINGS.server_request_timeout_seconds) as client:
             response = await client.post(url, json=payload, headers=request.headers)
         response.raise_for_status()
         response_payload = (
@@ -339,6 +346,17 @@ def _extract_output_text(response_payload: object) -> str:
 
 
 def _resolve_nat_binary() -> str | None:
+    if SETTINGS.nat_binary:
+        configured = SETTINGS.nat_binary.strip()
+        if configured:
+            configured_binary = shutil.which(configured)
+            if configured_binary:
+                return configured_binary
+
+            configured_path = Path(configured).expanduser().resolve()
+            if configured_path.exists() and configured_path.is_file():
+                return str(configured_path)
+
     nat_binary = shutil.which("nat")
     if nat_binary:
         return nat_binary
@@ -353,10 +371,21 @@ def _resolve_nat_binary() -> str | None:
     return None
 
 
+def _strip_process_output(value: str | bytes | None) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, bytes):
+        return value.decode("utf-8", errors="replace").strip()
+    return value.strip()
+
+
 async def _run_via_cli(request: RunRequest, observer: LocalRunObserver) -> RunResult:
     nat_binary = _resolve_nat_binary()
     if not nat_binary:
-        observer.on_warning("`nat` CLI is not installed in the current environment.")
+        observer.on_warning(
+            "`nat` CLI is not installed in the current environment. "
+            "Install `nvidia-nat` or set NAT_EDITOR_NAT_BINARY to an executable path."
+        )
         observer.on_finish({"error": "`nat` CLI is not installed."})
         return _build_result(
             observer,
@@ -382,7 +411,43 @@ async def _run_via_cli(request: RunRequest, observer: LocalRunObserver) -> RunRe
         *request.cli_args,
     ]
     observer.on_log(" ".join(command))
-    completed = subprocess.run(command, capture_output=True, text=True, check=False)
+    try:
+        completed = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=SETTINGS.nat_run_timeout_seconds,
+        )
+    except subprocess.TimeoutExpired as exc:
+        stdout = _strip_process_output(exc.stdout)
+        stderr = _strip_process_output(exc.stderr)
+        message = (
+            "`nat run` timed out "
+            f"after {SETTINGS.nat_run_timeout_seconds:.0f}s. "
+            "Increase NAT_EDITOR_NAT_RUN_TIMEOUT_SECONDS if this workflow is expected to run longer."
+        )
+        if stdout:
+            observer.on_log(stdout)
+        if stderr:
+            observer.on_warning(stderr)
+        observer.on_warning(message)
+        payload = {
+            "returncode": None,
+            "stdout": stdout,
+            "stderr": stderr,
+            "error": "timeout",
+            "timeout_seconds": SETTINGS.nat_run_timeout_seconds,
+        }
+        observer.on_finish(payload)
+        return _build_result(
+            observer,
+            status="failed",
+            transport="cli",
+            output_text=message,
+            response_payload=payload,
+        )
+
     stdout = completed.stdout.strip()
     stderr = completed.stderr.strip()
     if stdout:

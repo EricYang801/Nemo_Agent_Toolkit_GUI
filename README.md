@@ -3,10 +3,10 @@
 Local-first monorepo for building, validating, previewing, testing, importing, and exporting NVIDIA NeMo Agent Toolkit workflows with a graphical editor.
 
 ## What This Project Does
-
+uv venv .venv
 This repository builds an MVP for a low-code NAT authoring environment:
-
-- visual workflow editing with nodes and edges
+uv pip install -e ".[dev]"
+uv pip install "nvidia-nat"
 - YAML import/export and source mode
 - validation with syntax/schema/logical issues
 - test runs through either `nat` CLI or an existing NAT API server
@@ -18,13 +18,6 @@ It now includes a Groq-ready LLM preset that uses NAT's `openai` provider agains
 ## Why This Shape Fits NAT
 
 The implementation is based on NVIDIA's published NAT documentation:
-
-- NAT workflows are YAML-driven and organize runtime configuration around sections like `workflow`, `llms`, and `functions`.
-- `nat serve` exposes an API server, and NVIDIA's quick start shows the default `POST /generate` interaction pattern.
-- custom tools are built from `FunctionBaseConfig` and registered with `@register_function`.
-- plugin discovery uses Python entry points under `nat.plugins`.
-- Phoenix tracing is configured under workflow telemetry settings, which is why the editor keeps observability hooks and raw advanced blocks.
-
 ## Monorepo Structure
 
 ```text
@@ -40,6 +33,8 @@ The implementation is based on NVIDIA's published NAT documentation:
 ## Install
 
 ### 1. Backend
+npm run clean:cache
+npm run clean:workspace
 
 ```bash
 cd apps/api
