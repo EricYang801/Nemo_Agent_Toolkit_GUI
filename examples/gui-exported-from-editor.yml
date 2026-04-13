@@ -1,0 +1,19 @@
+workflow:
+  _type: react_agent
+  verbose: true
+  tool_names:
+    - calculator
+  llm_name: support_llm
+  description: Exported from NAT workflow editor GUI.
+  system_prompt: You are a concise assistant.
+llms:
+  support_llm:
+    _type: nim
+    model_name: meta/llama-3.1-70b-instruct
+    temperature: 0.2
+    max_tokens: 512
+    timeout: 60
+functions:
+  calculator:
+    _type: calculator
+    description: Evaluate arithmetic expressions.

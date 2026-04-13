@@ -1,0 +1,107 @@
+"use client";
+
+import { useEffect } from "react";
+import { Download, Home, Save, ShieldCheck } from "lucide-react";
+
+import { BottomTabs } from "@/components/editor/bottom-tabs";
+import { HomeView } from "@/components/editor/home-view";
+import { InspectorPanel } from "@/components/editor/inspector-panel";
+import { PalettePanel } from "@/components/editor/palette-panel";
+import { Toaster } from "@/components/editor/toaster";
+import { WorkflowCanvas } from "@/components/editor/workflow-canvas";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { useEditorStore } from "@/store/editor-store";
+
+export function WorkspaceShell() {
+  const booting = useEditorStore((state) => state.booting);
+  const activeProject = useEditorStore((state) => state.activeProject);
+  const saving = useEditorStore((state) => state.saving);
+  const syncingYaml = useEditorStore((state) => state.syncingYaml);
+  const loadBootstrap = useEditorStore((state) => state.loadBootstrap);
+  const closeProject = useEditorStore((state) => state.closeProject);
+  const saveProject = useEditorStore((state) => state.saveProject);
+  const validateActive = useEditorStore((state) => state.validateActive);
+  const refreshYaml = useEditorStore((state) => state.refreshYaml);
+
+  useEffect(() => {
+    void loadBootstrap();
+  }, [loadBootstrap]);
+
+  if (booting && !activeProject) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#121514]">
+        <div className="rounded-md border border-line bg-surface px-5 py-4 text-sm text-muted">
+          Booting editor workspace...
+        </div>
+      </div>
+    );
+  }
+
+  if (!activeProject) {
+    return (
+      <>
+        <HomeView />
+        <Toaster />
+      </>
+    );
+  }
+
+  return (
+    <>
+      <main className="min-h-screen bg-[#121514] px-4 py-4 md:px-6">
+        <div className="mx-auto max-w-[1700px]">
+          <header className="mb-3 rounded-md border border-line bg-surface px-4 py-4">
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h1 className="text-xl font-semibold">{activeProject.name}</h1>
+                  {activeProject.is_example ? <Badge>example</Badge> : null}
+                  {syncingYaml ? <Badge tone="warning">syncing yaml</Badge> : null}
+                </div>
+                <p className="mt-2 text-sm leading-6 text-muted">
+                  {activeProject.description ??
+                    "Low-code authoring for NeMo Agent Toolkit workflow documents."}
+                </p>
+                <p className="mt-2 text-xs text-muted">{activeProject.root_path}</p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <Button variant="secondary" onClick={() => closeProject()}>
+                  <Home className="mr-2 h-4 w-4" />
+                  Home
+                </Button>
+                <Button variant="secondary" onClick={() => void refreshYaml(true)}>
+                  <Download className="mr-2 h-4 w-4" />
+                  Refresh YAML
+                </Button>
+                <Button variant="secondary" onClick={() => void validateActive()}>
+                  <ShieldCheck className="mr-2 h-4 w-4" />
+                  Validate
+                </Button>
+                <Button onClick={() => void saveProject()} disabled={saving}>
+                  <Save className="mr-2 h-4 w-4" />
+                  {saving ? "Saving..." : "Save Project"}
+                </Button>
+              </div>
+            </div>
+          </header>
+
+          <div className="editor-grid">
+            <PalettePanel />
+            <section className="space-y-3">
+              <div className="rounded-md border border-line bg-surface px-4 py-3 text-sm text-muted">
+                Connect the workflow root to one llm and any number of tools. Unsupported YAML stays
+                attached as raw source blocks instead of being dropped.
+              </div>
+              <WorkflowCanvas />
+            </section>
+            <InspectorPanel />
+          </div>
+
+          <BottomTabs />
+        </div>
+      </main>
+      <Toaster />
+    </>
+  );
+}

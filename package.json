@@ -1,0 +1,20 @@
+{
+  "name": "nat-workflow-editor",
+  "private": true,
+  "workspaces": [
+    "apps/web"
+  ],
+  "scripts": {
+    "dev:web": "npm run dev --workspace apps/web",
+    "build:web": "npm run build --workspace apps/web",
+    "typecheck:web": "npm run typecheck --workspace apps/web",
+    "test:web": "npm run test --workspace apps/web",
+    "lint:web": "npm run lint --workspace apps/web",
+    "format:web": "npm run format --workspace apps/web",
+    "clean:cache": "find . -type d \\( -name '__pycache__' -o -name '.pytest_cache' -o -name '.ruff_cache' -o -name '.mypy_cache' \\) -prune -exec rm -rf {} + && find . -type f \\( -name '*.pyc' -o -name '.DS_Store' \\) -delete",
+    "test:api": "cd apps/api && pytest",
+    "lint:api": "cd apps/api && ruff check .",
+    "format:api": "cd apps/api && ruff format --check ."
+  }
+}
+

@@ -1,0 +1,9 @@
+{
+  "id": "direct-chat-system-prompt",
+  "name": "Direct Chat + System Prompt",
+  "description": "Direct LLM conversation with a workflow-level system prompt.",
+  "workflow_file": "config.yml",
+  "document_file": "workflow.json",
+  "updated_at": "2026-04-14T00:00:00+00:00",
+  "is_example": true
+}

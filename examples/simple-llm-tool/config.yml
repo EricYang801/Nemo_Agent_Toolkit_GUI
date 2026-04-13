@@ -1,0 +1,29 @@
+workflow:
+  _type: react_agent
+  llm_name: support_llm
+  tool_names:
+    - current_datetime
+    - calculator
+  verbose: true
+  description: Minimal NAT workflow with one llm and two tools.
+  system_prompt: |
+    You are a concise operations assistant. Use the calculator when arithmetic matters.
+    Available tools:
+    {tools}
+    Tool names: {tool_names}
+llms:
+  support_llm:
+    _type: openai
+    model_name: llama-3.3-70b-versatile
+    base_url: https://api.groq.com/openai/v1
+    api_key: ${GROQ_API_KEY}
+    temperature: 0.2
+    max_tokens: 512
+    request_timeout: 60
+functions:
+  current_datetime:
+    _type: current_datetime
+    description: Return the current date and time.
+  calculator:
+    _type: calculator
+    description: Evaluate arithmetic expressions.

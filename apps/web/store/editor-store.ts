@@ -1,0 +1,676 @@
+"use client";
+
+import { create } from "zustand";
+
+import { api } from "@/lib/api";
+import { exampleCardMeta, fallbackCatalog, fallbackExamples } from "@/lib/defaults";
+import type {
+  ComponentDefinition,
+  GraphEdge,
+  GraphNode,
+  Project,
+  ProjectSummary,
+  RunResult,
+  ServerHealthResponse,
+  ToastRecord,
+  ValidationIssue,
+} from "@/lib/types";
+import { makeId } from "@/lib/utils";
+import { createNodeFromComponent, syncRootReferences } from "@/lib/workflow";
+
+type ActiveTab = "yaml" | "validation" | "run" | "logs";
+const YAML_SYNC_DELAY_MS = 450;
+const YAML_SYNC_FAST_DELAY_MS = 180;
+
+let yamlSyncTimer: ReturnType<typeof globalThis.setTimeout> | null = null;
+let latestYamlRequestId = 0;
+let yamlRequestsInFlight = 0;
+
+function clearScheduledYamlSync() {
+  if (yamlSyncTimer) {
+    globalThis.clearTimeout(yamlSyncTimer);
+    yamlSyncTimer = null;
+  }
+}
+
+function invalidateYamlSyncState() {
+  latestYamlRequestId += 1;
+  clearScheduledYamlSync();
+}
+
+function scheduleYamlSync(get: () => EditorState, delay = YAML_SYNC_DELAY_MS) {
+  clearScheduledYamlSync();
+  yamlSyncTimer = globalThis.setTimeout(() => {
+    yamlSyncTimer = null;
+    void get().refreshYaml(true);
+  }, delay);
+}
+
+interface EditorState {
+  booting: boolean;
+  saving: boolean;
+  syncingYaml: boolean;
+  running: boolean;
+  checkingServerHealth: boolean;
+  apiAvailable: boolean;
+  catalog: ComponentDefinition[];
+  recentProjects: ProjectSummary[];
+  exampleProjects: ProjectSummary[];
+  activeProject: Project | null;
+  yamlDraft: string;
+  selectedNodeId: string | null;
+  validationIssues: ValidationIssue[];
+  runResult: RunResult | null;
+  serverHealth: ServerHealthResponse | null;
+  activeTab: ActiveTab;
+  toasts: ToastRecord[];
+  loadBootstrap: () => Promise<void>;
+  createProject: (payload: { name: string; description?: string }) => Promise<void>;
+  importYamlProject: (payload: {
+    name: string;
+    description?: string;
+    yaml: string;
+  }) => Promise<void>;
+  openExample: (slug: string) => Promise<void>;
+  openProjectById: (projectId: string) => Promise<void>;
+  openProjectByPath: (path: string) => Promise<void>;
+  closeProject: () => void;
+  saveProject: () => Promise<void>;
+  setSelectedNodeId: (nodeId: string | null) => void;
+  setActiveTab: (tab: ActiveTab) => void;
+  setYamlDraft: (yaml: string) => void;
+  refreshYaml: (silent?: boolean) => Promise<void>;
+  applyYamlDraft: () => Promise<void>;
+  validateActive: () => Promise<void>;
+  validateYamlDraft: () => Promise<void>;
+  addNodeFromComponent: (componentId: string, position?: { x: number; y: number }) => Promise<void>;
+  updateNode: (nodeId: string, updater: (node: GraphNode) => GraphNode) => Promise<void>;
+  removeNode: (nodeId: string) => Promise<void>;
+  setNodePosition: (nodeId: string, position: { x: number; y: number }) => void;
+  connectNodes: (connection: { source?: string | null; target?: string | null }) => Promise<void>;
+  removeEdge: (edgeId: string) => Promise<void>;
+  runWorkflow: (payload: {
+    mode: "cli" | "server";
+    input_message: string;
+    base_url?: string;
+    route?: string;
+    additional_payload?: Record<string, unknown>;
+  }) => Promise<void>;
+  checkServerHealth: (payload: { base_url: string; route: string }) => Promise<void>;
+  generateTool: (payload: {
+    tool_name: string;
+    description: string;
+    input_schema: Record<string, unknown>;
+    output_schema: Record<string, unknown>;
+    module_path: string;
+  }) => Promise<void>;
+  pushToast: (toast: Omit<ToastRecord, "id">) => void;
+  dismissToast: (id: string) => void;
+}
+
+function attachProjectRoot(project: Project): Project {
+  return {
+    ...project,
+    document: {
+      ...project.document,
+      metadata: {
+        ...project.document.metadata,
+        project_root: project.root_path,
+      },
+    },
+  };
+}
+
+export const useEditorStore = create<EditorState>((set, get) => ({
+  booting: true,
+  saving: false,
+  syncingYaml: false,
+  running: false,
+  checkingServerHealth: false,
+  apiAvailable: true,
+  catalog: fallbackCatalog,
+  recentProjects: [],
+  exampleProjects: fallbackExamples,
+  activeProject: null,
+  yamlDraft: "",
+  selectedNodeId: null,
+  validationIssues: [],
+  runResult: null,
+  serverHealth: null,
+  activeTab: "yaml",
+  toasts: [],
+  async loadBootstrap() {
+    set({ booting: true });
+    try {
+      await api.health();
+      const [catalog, recentProjects, exampleProjects] = await Promise.all([
+        api.getCatalog(),
+        api.getRecentProjects(),
+        api.getExamples(),
+      ]);
+      set({
+        apiAvailable: true,
+        catalog: catalog.components,
+        recentProjects,
+        exampleProjects,
+      });
+    } catch (error) {
+      set({
+        apiAvailable: false,
+        catalog: fallbackCatalog,
+        exampleProjects: fallbackExamples,
+      });
+      get().pushToast({
+        tone: "error",
+        title: "API unavailable",
+        detail:
+          error instanceof Error
+            ? error.message
+            : "Start the FastAPI backend to enable project persistence.",
+      });
+    } finally {
+      set({ booting: false });
+    }
+  },
+  async createProject(payload) {
+    invalidateYamlSyncState();
+    try {
+      const project = attachProjectRoot(await api.createProject(payload));
+      set({
+        activeProject: project,
+        yamlDraft: project.document.source_yaml,
+        selectedNodeId: project.document.nodes[0]?.id ?? null,
+        validationIssues: [],
+        serverHealth: null,
+        activeTab: "yaml",
+      });
+      get().pushToast({ tone: "success", title: "Project created" });
+      await get().loadBootstrap();
+    } catch (error) {
+      get().pushToast({
+        tone: "error",
+        title: "Create project failed",
+        detail: error instanceof Error ? error.message : "Unable to create project.",
+      });
+    }
+  },
+  async importYamlProject(payload) {
+    invalidateYamlSyncState();
+    try {
+      const project = attachProjectRoot(await api.importYamlProject(payload));
+      set({
+        activeProject: project,
+        yamlDraft: project.document.source_yaml,
+        selectedNodeId: project.document.nodes[0]?.id ?? null,
+        validationIssues: [],
+        serverHealth: null,
+        activeTab: "yaml",
+      });
+      get().pushToast({ tone: "success", title: "YAML imported" });
+      await get().loadBootstrap();
+    } catch (error) {
+      get().pushToast({
+        tone: "error",
+        title: "Import failed",
+        detail: error instanceof Error ? error.message : "Unable to import YAML.",
+      });
+    }
+  },
+  async openExample(slug) {
+    invalidateYamlSyncState();
+    try {
+      const project = attachProjectRoot(await api.openExample(slug));
+      set({
+        activeProject: project,
+        yamlDraft: project.document.source_yaml,
+        selectedNodeId: project.document.nodes[0]?.id ?? null,
+        validationIssues: [],
+        serverHealth: null,
+        activeTab: "yaml",
+      });
+      await get().loadBootstrap();
+    } catch (error) {
+      get().pushToast({
+        tone: "error",
+        title: "Open example failed",
+        detail: error instanceof Error ? error.message : "Unable to load example.",
+      });
+    }
+  },
+  async openProjectById(projectId) {
+    invalidateYamlSyncState();
+    try {
+      const project = attachProjectRoot(await api.openProject({ project_id: projectId }));
+      set({
+        activeProject: project,
+        yamlDraft: project.document.source_yaml,
+        selectedNodeId: project.document.nodes[0]?.id ?? null,
+        validationIssues: [],
+        serverHealth: null,
+        activeTab: "yaml",
+      });
+    } catch (error) {
+      get().pushToast({
+        tone: "error",
+        title: "Open project failed",
+        detail: error instanceof Error ? error.message : "Unable to open project.",
+      });
+    }
+  },
+  async openProjectByPath(path) {
+    invalidateYamlSyncState();
+    try {
+      const project = attachProjectRoot(await api.openProject({ path }));
+      set({
+        activeProject: project,
+        yamlDraft: project.document.source_yaml,
+        selectedNodeId: project.document.nodes[0]?.id ?? null,
+        validationIssues: [],
+        serverHealth: null,
+        activeTab: "yaml",
+      });
+      await get().loadBootstrap();
+    } catch (error) {
+      get().pushToast({
+        tone: "error",
+        title: "Open by path failed",
+        detail: error instanceof Error ? error.message : "Unable to open project path.",
+      });
+    }
+  },
+  closeProject() {
+    invalidateYamlSyncState();
+    set({
+      activeProject: null,
+      selectedNodeId: null,
+      yamlDraft: "",
+      validationIssues: [],
+      runResult: null,
+      serverHealth: null,
+      activeTab: "yaml",
+    });
+  },
+  async saveProject() {
+    const project = get().activeProject;
+    if (!project) return;
+    set({ saving: true });
+    try {
+      await get().refreshYaml(true);
+      const current = get().activeProject;
+      if (!current) return;
+      const saved = attachProjectRoot(await api.saveProject(current));
+      set({ activeProject: saved, yamlDraft: saved.document.source_yaml });
+      get().pushToast({ tone: "success", title: "Project saved" });
+      await get().loadBootstrap();
+    } catch (error) {
+      get().pushToast({
+        tone: "error",
+        title: "Save failed",
+        detail: error instanceof Error ? error.message : "Unable to persist project.",
+      });
+    } finally {
+      set({ saving: false });
+    }
+  },
+  setSelectedNodeId(nodeId) {
+    set({ selectedNodeId: nodeId });
+  },
+  setActiveTab(tab) {
+    set({ activeTab: tab });
+  },
+  setYamlDraft(yaml) {
+    invalidateYamlSyncState();
+    set({ yamlDraft: yaml });
+  },
+  async refreshYaml(silent = false) {
+    const project = get().activeProject;
+    if (!project) return;
+    clearScheduledYamlSync();
+    const requestId = ++latestYamlRequestId;
+    yamlRequestsInFlight += 1;
+    set({ syncingYaml: true });
+    try {
+      const currentProject = get().activeProject;
+      if (!currentProject) return;
+      const syncedDocument = syncRootReferences(currentProject.document);
+      const exported = await api.exportWorkflow(syncedDocument);
+      if (requestId !== latestYamlRequestId) {
+        return;
+      }
+      const latestProject = get().activeProject;
+      if (!latestProject) return;
+      const nextProject = {
+        ...latestProject,
+        document: {
+          ...syncRootReferences(latestProject.document),
+          source_yaml: exported.yaml,
+        },
+      };
+      set({ activeProject: nextProject, yamlDraft: exported.yaml });
+      if (!silent) {
+        get().pushToast({ tone: "info", title: "YAML preview updated" });
+      }
+    } catch (error) {
+      get().pushToast({
+        tone: "error",
+        title: "YAML export failed",
+        detail: error instanceof Error ? error.message : "Unable to export YAML.",
+      });
+    } finally {
+      yamlRequestsInFlight = Math.max(0, yamlRequestsInFlight - 1);
+      if (yamlRequestsInFlight === 0) {
+        set({ syncingYaml: false });
+      }
+    }
+  },
+  async applyYamlDraft() {
+    const project = get().activeProject;
+    if (!project) return;
+    invalidateYamlSyncState();
+    try {
+      const document = await api.importWorkflow({
+        yaml: get().yamlDraft,
+        document_name: project.name,
+      });
+      const nextProject = attachProjectRoot({
+        ...project,
+        document,
+      });
+      set({
+        activeProject: nextProject,
+        selectedNodeId: nextProject.document.nodes[0]?.id ?? null,
+      });
+      get().pushToast({ tone: "success", title: "Canvas updated from YAML" });
+      await get().validateActive();
+    } catch (error) {
+      get().pushToast({
+        tone: "error",
+        title: "YAML import failed",
+        detail: error instanceof Error ? error.message : "Unable to parse YAML.",
+      });
+    }
+  },
+  async validateActive() {
+    const project = get().activeProject;
+    if (!project) return;
+    try {
+      const issues = await api.validateWorkflow({ document: syncRootReferences(project.document) });
+      set({ validationIssues: issues, activeTab: "validation" });
+      get().pushToast({
+        tone: issues.some((issue) => issue.severity === "error") ? "error" : "success",
+        title:
+          issues.length === 0
+            ? "Validation passed"
+            : `${issues.length} validation issue${issues.length > 1 ? "s" : ""}`,
+      });
+    } catch (error) {
+      get().pushToast({
+        tone: "error",
+        title: "Validation failed",
+        detail: error instanceof Error ? error.message : "Unable to validate document.",
+      });
+    }
+  },
+  async validateYamlDraft() {
+    const project = get().activeProject;
+    if (!project) return;
+    try {
+      const issues = await api.validateWorkflow({ yaml: get().yamlDraft });
+      set({ validationIssues: issues, activeTab: "validation" });
+      get().pushToast({
+        tone: issues.some((issue) => issue.severity === "error") ? "error" : "success",
+        title:
+          issues.length === 0
+            ? "YAML validation passed"
+            : `${issues.length} YAML issue${issues.length > 1 ? "s" : ""}`,
+      });
+    } catch (error) {
+      get().pushToast({
+        tone: "error",
+        title: "YAML validation failed",
+        detail: error instanceof Error ? error.message : "Unable to validate YAML.",
+      });
+    }
+  },
+  async addNodeFromComponent(componentId, position) {
+    const project = get().activeProject;
+    if (!project) return;
+    const component = get().catalog.find((entry) => entry.id === componentId);
+    if (!component) return;
+
+    if (
+      component.node_type === "workflowRoot" &&
+      project.document.nodes.some((node) => node.type === "workflowRoot")
+    ) {
+      get().pushToast({
+        tone: "info",
+        title: "Workflow root already exists",
+      });
+      return;
+    }
+
+    const nextDocument = syncRootReferences({
+      ...project.document,
+      nodes: [
+        ...project.document.nodes,
+        createNodeFromComponent(component, project.document.nodes, position),
+      ],
+    });
+    set({
+      activeProject: {
+        ...project,
+        document: nextDocument,
+      },
+    });
+    scheduleYamlSync(get, YAML_SYNC_FAST_DELAY_MS);
+  },
+  async updateNode(nodeId, updater) {
+    const project = get().activeProject;
+    if (!project) return;
+    const nextDocument = syncRootReferences({
+      ...project.document,
+      nodes: project.document.nodes.map((node) => (node.id === nodeId ? updater(node) : node)),
+    });
+    set({
+      activeProject: {
+        ...project,
+        document: nextDocument,
+      },
+    });
+    scheduleYamlSync(get);
+  },
+  async removeNode(nodeId) {
+    const project = get().activeProject;
+    if (!project) return;
+    const target = project.document.nodes.find((node) => node.id === nodeId);
+    if (!target) return;
+    if (target.type === "workflowRoot") {
+      get().pushToast({
+        tone: "error",
+        title: "Workflow root cannot be removed",
+      });
+      return;
+    }
+    const nextDocument = syncRootReferences({
+      ...project.document,
+      nodes: project.document.nodes.filter((node) => node.id !== nodeId),
+      edges: project.document.edges.filter(
+        (edge) => edge.source !== nodeId && edge.target !== nodeId,
+      ),
+    });
+    set({
+      activeProject: {
+        ...project,
+        document: nextDocument,
+      },
+      selectedNodeId:
+        get().selectedNodeId === nodeId
+          ? (nextDocument.nodes[0]?.id ?? null)
+          : get().selectedNodeId,
+    });
+    scheduleYamlSync(get, YAML_SYNC_FAST_DELAY_MS);
+  },
+  setNodePosition(nodeId, position) {
+    const project = get().activeProject;
+    if (!project) return;
+    set({
+      activeProject: {
+        ...project,
+        document: {
+          ...project.document,
+          nodes: project.document.nodes.map((node) =>
+            node.id === nodeId
+              ? {
+                  ...node,
+                  position,
+                }
+              : node,
+          ),
+        },
+      },
+    });
+  },
+  async connectNodes(connection) {
+    const project = get().activeProject;
+    if (!project || !connection.source || !connection.target) return;
+    const edgeExists = project.document.edges.some(
+      (edge) => edge.source === connection.source && edge.target === connection.target,
+    );
+    if (edgeExists) return;
+    const sourceNode = project.document.nodes.find((node) => node.id === connection.source);
+    const targetNode = project.document.nodes.find((node) => node.id === connection.target);
+    const label =
+      targetNode?.type === "llm"
+        ? "llm"
+        : targetNode?.type === "tool"
+          ? "tool"
+          : targetNode?.type === "prompt"
+            ? "prompt"
+            : String(targetNode?.metadata.origin_section ?? "config");
+
+    const nextDocument = syncRootReferences({
+      ...project.document,
+      edges: [
+        ...project.document.edges,
+        {
+          id: makeId("edge"),
+          source: connection.source,
+          target: connection.target,
+          label,
+        } satisfies GraphEdge,
+      ],
+    });
+
+    set({
+      activeProject: {
+        ...project,
+        document: nextDocument,
+      },
+      selectedNodeId: targetNode?.id ?? sourceNode?.id ?? null,
+    });
+    scheduleYamlSync(get, YAML_SYNC_FAST_DELAY_MS);
+  },
+  async removeEdge(edgeId) {
+    const project = get().activeProject;
+    if (!project) return;
+    const nextDocument = syncRootReferences({
+      ...project.document,
+      edges: project.document.edges.filter((edge) => edge.id !== edgeId),
+    });
+    set({
+      activeProject: {
+        ...project,
+        document: nextDocument,
+      },
+    });
+    scheduleYamlSync(get, YAML_SYNC_FAST_DELAY_MS);
+  },
+  async runWorkflow(payload) {
+    const project = get().activeProject;
+    if (!project) return;
+    if (payload.mode === "server" && !(payload.base_url ?? "").trim()) {
+      get().pushToast({
+        tone: "error",
+        title: "NAT server URL required",
+        detail: "Set NAT server base URL before running in server mode.",
+      });
+      return;
+    }
+    set({ running: true, activeTab: "run" });
+    try {
+      const result = await api.runWorkflow({
+        ...payload,
+        route: payload.route || "/generate",
+        document: syncRootReferences(project.document),
+      });
+      set({ runResult: result, activeTab: "logs" });
+      get().pushToast({
+        tone: result.status === "completed" ? "success" : "error",
+        title: `Run ${result.status}`,
+      });
+    } catch (error) {
+      get().pushToast({
+        tone: "error",
+        title: "Run failed",
+        detail: error instanceof Error ? error.message : "Unable to execute test run.",
+      });
+    } finally {
+      set({ running: false });
+    }
+  },
+  async checkServerHealth(payload) {
+    set({ checkingServerHealth: true });
+    try {
+      const result = await api.checkServerHealth(payload);
+      set({ serverHealth: result, activeTab: "run" });
+      get().pushToast({
+        tone: result.healthy ? "success" : "error",
+        title: result.healthy ? "NAT server reachable" : "NAT server check failed",
+        detail: result.detail,
+      });
+    } catch (error) {
+      get().pushToast({
+        tone: "error",
+        title: "NAT server check failed",
+        detail: error instanceof Error ? error.message : "Unable to verify NAT server health.",
+      });
+    } finally {
+      set({ checkingServerHealth: false });
+    }
+  },
+  async generateTool(payload) {
+    const project = get().activeProject;
+    if (!project) return;
+    try {
+      const result = await api.generateTool({
+        ...payload,
+        project_id: project.id,
+      });
+      get().pushToast({
+        tone: "success",
+        title: "Tool skeleton generated",
+        detail: result.module_path,
+      });
+    } catch (error) {
+      get().pushToast({
+        tone: "error",
+        title: "Tool generation failed",
+        detail: error instanceof Error ? error.message : "Unable to generate tool starter.",
+      });
+    }
+  },
+  pushToast(toast) {
+    set((state) => ({
+      toasts: [...state.toasts, { ...toast, id: makeId("toast") }],
+    }));
+  },
+  dismissToast(id) {
+    set((state) => ({
+      toasts: state.toasts.filter((toast) => toast.id !== id),
+    }));
+  },
+}));
+
+export function getExampleImage(projectId: string) {
+  return exampleCardMeta[projectId]?.imageUrl;
+}

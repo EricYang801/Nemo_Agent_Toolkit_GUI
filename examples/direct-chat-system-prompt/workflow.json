@@ -1,0 +1,82 @@
+{
+  "id": "workflow-document",
+  "name": "Direct Chat + System Prompt",
+  "description": "Direct LLM conversation with a workflow-level system prompt.",
+  "nodes": [
+    {
+      "id": "workflow-root",
+      "name": "Workflow Root",
+      "type": "workflowRoot",
+      "description": "Direct LLM chat workflow aligned with NAT OpenAI-compatible chat endpoints.",
+      "position": {
+        "x": 320,
+        "y": 160
+      },
+      "config": {
+        "_type": "chat_completion",
+        "llm_name": "groq_chat_llm"
+      },
+      "advanced_settings": {},
+      "metadata": {
+        "origin_section": "workflow"
+      }
+    },
+    {
+      "id": "prompt-node",
+      "name": "System Prompt",
+      "type": "prompt",
+      "description": "Prompt content stored under workflow configuration.",
+      "position": {
+        "x": 40,
+        "y": 120
+      },
+      "config": {
+        "content": "You are a precise bilingual assistant.\nUse available tools when helpful.\nTool definitions:\n{tools}\nTool names: {tool_names}\nIf no tools are available, answer directly.\nReply in Traditional Chinese first, then English."
+      },
+      "advanced_settings": {},
+      "metadata": {
+        "origin_section": "workflow"
+      }
+    },
+    {
+      "id": "llm-1",
+      "name": "groq_chat_llm",
+      "type": "llm",
+      "description": "Groq chat model for direct conversation",
+      "position": {
+        "x": 640,
+        "y": 80
+      },
+      "config": {
+        "_type": "openai",
+        "model_name": "llama-3.3-70b-versatile",
+        "base_url": "https://api.groq.com/openai/v1",
+        "api_key": "${GROQ_API_KEY}",
+        "temperature": 0.2,
+        "max_tokens": 512,
+        "request_timeout": 60
+      },
+      "advanced_settings": {},
+      "metadata": {
+        "origin_section": "llms"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "workflow-to-prompt",
+      "source": "workflow-root",
+      "target": "prompt-node",
+      "label": "prompt"
+    },
+    {
+      "id": "workflow-root-llm-1",
+      "source": "workflow-root",
+      "target": "llm-1",
+      "label": "llm"
+    }
+  ],
+  "raw_blocks": [],
+  "source_yaml": "workflow:\n  _type: chat_completion\n  llm_name: groq_chat_llm\n  description: Direct LLM chat workflow aligned with NAT OpenAI-compatible chat endpoints.\n  system_prompt: |\n    You are a precise bilingual assistant.\n    Use available tools when helpful.\n    Tool definitions:\n    {tools}\n    Tool names: {tool_names}\n    If no tools are available, answer directly.\n    Reply in Traditional Chinese first, then English.\nllms:\n  groq_chat_llm:\n    _type: openai\n    model_name: llama-3.3-70b-versatile\n    base_url: https://api.groq.com/openai/v1\n    api_key: ${GROQ_API_KEY}\n    temperature: 0.2\n    max_tokens: 512\n    request_timeout: 60\n",
+  "metadata": {}
+}

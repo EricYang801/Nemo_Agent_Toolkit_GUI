@@ -1,0 +1,152 @@
+{
+  "id": "workflow-document",
+  "name": "Advanced Raw Block",
+  "description": "Workflow with a preserved source-only advanced block.",
+  "nodes": [
+    {
+      "id": "workflow-root",
+      "name": "Workflow Root",
+      "type": "workflowRoot",
+      "description": "Workflow with a preserved source-only advanced block.",
+      "position": {
+        "x": 320,
+        "y": 160
+      },
+      "config": {
+        "_type": "tool_calling_agent",
+        "llm_name": "planner_llm",
+        "tool_names": [
+          "company_search"
+        ],
+        "verbose": true
+      },
+      "advanced_settings": {},
+      "metadata": {
+        "origin_section": "workflow"
+      }
+    },
+    {
+      "id": "prompt-node",
+      "name": "System Prompt",
+      "type": "prompt",
+      "description": "Prompt content stored under workflow configuration.",
+      "position": {
+        "x": 40,
+        "y": 120
+      },
+      "config": {
+        "content": "Investigate the request, cite the tool, and keep the answer short."
+      },
+      "advanced_settings": {},
+      "metadata": {
+        "origin_section": "workflow"
+      }
+    },
+    {
+      "id": "llm-1",
+      "name": "planner_llm",
+      "type": "llm",
+      "description": "Reasoning model",
+      "position": {
+        "x": 640,
+        "y": 80
+      },
+      "config": {
+        "_type": "nim",
+        "model_name": "meta/llama-3.1-70b-instruct",
+        "temperature": 0.1,
+        "max_tokens": 768
+      },
+      "advanced_settings": {},
+      "metadata": {
+        "origin_section": "llms"
+      }
+    },
+    {
+      "id": "tool-1",
+      "name": "company_search",
+      "type": "tool",
+      "description": "Search company profile data",
+      "position": {
+        "x": 640,
+        "y": 360
+      },
+      "config": {
+        "_type": "webpage_query",
+        "description": "Search company profile data"
+      },
+      "advanced_settings": {},
+      "metadata": {
+        "origin_section": "functions"
+      }
+    },
+    {
+      "id": "config-1",
+      "name": "general",
+      "type": "configBlock",
+      "description": "Optional `general` configuration block.",
+      "position": {
+        "x": 40,
+        "y": 320
+      },
+      "config": {
+        "telemetry": {
+          "tracing": {
+            "phoenix": {
+              "_type": "phoenix",
+              "endpoint": "http://localhost:6006/v1/traces",
+              "project": "advanced_raw_block"
+            }
+          }
+        }
+      },
+      "advanced_settings": {},
+      "metadata": {
+        "origin_section": "general"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "workflow-to-prompt",
+      "source": "workflow-root",
+      "target": "prompt-node",
+      "label": "prompt"
+    },
+    {
+      "id": "workflow-root-llm-1",
+      "source": "workflow-root",
+      "target": "llm-1",
+      "label": "llm"
+    },
+    {
+      "id": "workflow-root-tool-1",
+      "source": "workflow-root",
+      "target": "tool-1",
+      "label": "tool"
+    },
+    {
+      "id": "workflow-root-config-1",
+      "source": "workflow-root",
+      "target": "config-1",
+      "label": "general"
+    }
+  ],
+  "raw_blocks": [
+    {
+      "id": "raw-custom_security",
+      "title": "custom_security (source only)",
+      "top_level_key": "custom_security",
+      "yaml": "custom_security:\n  sandbox_profile:\n    enabled: true\n    allow_domains:\n      - docs.nvidia.com\n      - build.nvidia.com\n",
+      "source_only": true,
+      "note": "This block is preserved in source mode because the visual editor does not fully model it."
+    }
+  ],
+  "source_yaml": "workflow:\n  _type: tool_calling_agent\n  llm_name: planner_llm\n  tool_names:\n    - company_search\n  verbose: true\n  description: Workflow with a preserved source-only advanced block.\n  system_prompt: |\n    Investigate the request, cite the tool, and keep the answer short.\nllms:\n  planner_llm:\n    _type: nim\n    model_name: meta/llama-3.1-70b-instruct\n    temperature: 0.1\n    max_tokens: 768\nfunctions:\n  company_search:\n    _type: webpage_query\n    description: Search company profile data\ngeneral:\n  telemetry:\n    tracing:\n      phoenix:\n        _type: phoenix\n        endpoint: http://localhost:6006/v1/traces\n        project: advanced_raw_block\ncustom_security:\n  sandbox_profile:\n    enabled: true\n    allow_domains:\n      - docs.nvidia.com\n      - build.nvidia.com\n",
+  "metadata": {
+    "unsupported_sections": [
+      "custom_security"
+    ]
+  }
+}
+

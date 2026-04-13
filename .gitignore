@@ -1,0 +1,14 @@
+.DS_Store
+.next
+node_modules
+dist
+build
+__pycache__
+.pytest_cache
+.venv
+.env.local
+apps/api/.venv
+workspace/projects/*
+!workspace/projects/.gitkeep
+workspace/recent-projects.json
+
