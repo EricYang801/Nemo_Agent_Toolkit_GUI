@@ -271,7 +271,11 @@ function deletePathValue(source: Record<string, unknown>, path: string[]): Recor
   return next;
 }
 
-function readFieldValue(source: Record<string, unknown>, path: string[], kind: ConfigBlockFieldKind) {
+function readFieldValue(
+  source: Record<string, unknown>,
+  path: string[],
+  kind: ConfigBlockFieldKind,
+) {
   const value = getPathValue(source, path);
   if (kind === "csv") {
     if (Array.isArray(value)) {
@@ -395,8 +399,8 @@ export function InspectorPanel() {
   const pushToast = useEditorStore((state) => state.pushToast);
 
   const selectedNode = useMemo(
-    () => activeProject?.document.nodes.find((node) => node.id === selectedNodeId) ?? null,
-    [activeProject?.document.nodes, selectedNodeId],
+    () => (selectedNodeId ? (activeProject?.document.graph.nodes[selectedNodeId] ?? null) : null),
+    [activeProject?.document.graph.nodes, selectedNodeId],
   );
 
   const nodeIssues = validationIssues.filter(
@@ -404,16 +408,19 @@ export function InspectorPanel() {
   );
 
   const configBlockSectionKey =
-    selectedNode?.type === "configBlock"
-      ? String(selectedNode.metadata.origin_section ?? selectedNode.name).trim().toLowerCase()
+    selectedNode?.kind === "configBlock"
+      ? String(selectedNode.metadata.origin_section ?? selectedNode.name)
+          .trim()
+          .toLowerCase()
       : null;
-  const typedConfigSection = CONFIG_BLOCK_SECTIONS.find((section) => section === configBlockSectionKey) ?? null;
+  const typedConfigSection =
+    CONFIG_BLOCK_SECTIONS.find((section) => section === configBlockSectionKey) ?? null;
   const typedConfigFields = typedConfigSection
     ? CONFIG_BLOCK_FIELD_DEFINITIONS[typedConfigSection]
     : [];
   const phoenixTracingEnabled =
     typedConfigSection === "general" &&
-    selectedNode?.type === "configBlock" &&
+    selectedNode?.kind === "configBlock" &&
     isRecord(getPathValue(selectedNode.config, ["telemetry", "tracing", "phoenix"]));
 
   const toolForm = useForm<ToolSchemaValues>({
@@ -460,7 +467,7 @@ export function InspectorPanel() {
             Edit node fields and low-code settings without leaving the graph.
           </p>
         </div>
-        {selectedNode ? <Badge>{selectedNode.type}</Badge> : null}
+        {selectedNode ? <Badge>{selectedNode.kind}</Badge> : null}
       </div>
 
       {selectedNode ? (
@@ -493,7 +500,7 @@ export function InspectorPanel() {
             />
           </section>
 
-          {selectedNode.type === "prompt" ? (
+          {selectedNode.kind === "prompt" ? (
             <section className="space-y-3">
               <label className="block text-xs font-medium uppercase tracking-wide text-muted">
                 System Prompt
@@ -514,7 +521,7 @@ export function InspectorPanel() {
             </section>
           ) : null}
 
-          {selectedNode.type === "llm" ? (
+          {selectedNode.kind === "llm" ? (
             <section className="space-y-3 rounded-md border border-accentCool/30 bg-accentCool/10 px-3 py-3">
               <div className="flex items-center justify-between gap-2">
                 <div>
@@ -549,9 +556,9 @@ export function InspectorPanel() {
             </section>
           ) : null}
 
-          {selectedNode.type !== "prompt" && selectedNode.type !== "configBlock" ? (
+          {selectedNode.kind !== "prompt" && selectedNode.kind !== "configBlock" ? (
             <section className="space-y-3">
-              {orderedConfigEntries(selectedNode.type, selectedNode.config).map(([key, value]) => (
+              {orderedConfigEntries(selectedNode.kind, selectedNode.config).map(([key, value]) => (
                 <div key={key} className="space-y-1.5">
                   <label className="block text-xs font-medium uppercase tracking-wide text-muted">
                     {key}
@@ -585,7 +592,7 @@ export function InspectorPanel() {
             </section>
           ) : null}
 
-          {selectedNode.type === "configBlock" ? (
+          {selectedNode.kind === "configBlock" ? (
             <section className="space-y-4">
               <div className="space-y-1.5">
                 <label className="block text-xs font-medium uppercase tracking-wide text-muted">
@@ -653,7 +660,11 @@ export function InspectorPanel() {
                         field.path[0] !== "telemetry",
                     )
                     .map((field) => {
-                      const currentValue = readFieldValue(selectedNode.config, field.path, field.kind);
+                      const currentValue = readFieldValue(
+                        selectedNode.config,
+                        field.path,
+                        field.kind,
+                      );
                       if (field.kind === "boolean") {
                         return (
                           <label
@@ -724,7 +735,7 @@ export function InspectorPanel() {
             </section>
           ) : null}
 
-          {selectedNode.type !== "configBlock" ? (
+          {selectedNode.kind !== "configBlock" ? (
             <section className="space-y-3">
               <div className="flex items-center justify-between">
                 <label className="block text-xs font-medium uppercase tracking-wide text-muted">
@@ -847,11 +858,11 @@ export function InspectorPanel() {
               <Badge>Advanced</Badge>
             </div>
           </section>
-          {activeProject.document.raw_blocks.length > 0 ? (
+          {activeProject.document.source.raw_blocks.length > 0 ? (
             <section className="rounded-md border border-warning/40 bg-warning/10 px-4 py-4">
               <p className="text-sm font-semibold text-warning">Source-only raw blocks</p>
               <div className="mt-3 space-y-2">
-                {activeProject.document.raw_blocks.map((block) => (
+                {activeProject.document.source.raw_blocks.map((block) => (
                   <div
                     key={block.id}
                     className="rounded-md border border-warning/20 bg-black/10 px-3 py-2"

@@ -160,7 +160,7 @@ export function BottomTabs() {
               <Button variant="secondary" onClick={() => void validateYamlDraft()}>
                 Validate YAML Draft
               </Button>
-              {activeProject.document.raw_blocks.map((block) => (
+              {activeProject.document.source.raw_blocks.map((block) => (
                 <Badge key={block.id} tone="warning">
                   {block.top_level_key}
                 </Badge>
@@ -306,18 +306,17 @@ export function BottomTabs() {
               <Input {...runForm.register("route")} disabled={runMode === "cli"} />
             </div>
             <div className="rounded-md border border-line bg-white/[0.03] px-3 py-3 text-sm text-muted">
-              Official NAT routes include `/generate` and OpenAI-compatible
-              `/v1/chat/completions`.
+              Official NAT routes include `/generate` and OpenAI-compatible `/v1/chat/completions`.
             </div>
             {runMode === "server" ? (
               <div className="rounded-md border border-line bg-white/[0.03] px-3 py-3 text-sm text-muted">
-                Server mode expects a running NAT service started via `nat serve --config_file ...
-                --port 8100`. The editor backend stays on `http://localhost:8000`.
+                Server mode only works after `nat serve --config_file ... --port 8100` is already
+                running. For local test runs without a NAT server, use CLI mode.
               </div>
             ) : (
               <div className="rounded-md border border-line bg-white/[0.03] px-3 py-3 text-sm text-muted">
-                CLI mode runs `nat run` from the backend process and is the recommended default for
-                local MVP testing.
+                CLI mode sends this prompt to the backend and runs `nat run --input ...` from the uv
+                environment.
               </div>
             )}
             <div>
@@ -434,6 +433,21 @@ export function BottomTabs() {
                     {runResult.output_text ?? "No text output"}
                   </p>
                 </div>
+                {runResult.warnings.some((warning) => !warning.includes("Traceback")) ? (
+                  <div>
+                    <p className="text-xs font-medium uppercase tracking-wide text-muted">
+                      Warnings
+                    </p>
+                    <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-muted">
+                      {runResult.warnings
+                        .filter((warning) => !warning.includes("Traceback"))
+                        .slice(0, 4)
+                        .map((warning) => (
+                          <li key={warning}>{warning}</li>
+                        ))}
+                    </ul>
+                  </div>
+                ) : null}
                 <div className="grid gap-4 lg:grid-cols-2">
                   <div>
                     <p className="text-xs font-medium uppercase tracking-wide text-muted">

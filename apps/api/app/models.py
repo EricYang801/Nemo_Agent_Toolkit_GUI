@@ -30,24 +30,6 @@ class Position(BaseModel):
     y: float = 0
 
 
-class GraphNode(BaseModel):
-    id: str
-    name: str
-    type: NodeType
-    description: str | None = None
-    position: Position = Field(default_factory=Position)
-    config: dict[str, Any] = Field(default_factory=dict)
-    advanced_settings: dict[str, Any] = Field(default_factory=dict)
-    metadata: dict[str, Any] = Field(default_factory=dict)
-
-
-class GraphEdge(BaseModel):
-    id: str
-    source: str
-    target: str
-    label: str | None = None
-
-
 class RawYamlBlock(BaseModel):
     id: str
     title: str
@@ -57,14 +39,61 @@ class RawYamlBlock(BaseModel):
     note: str | None = None
 
 
+class WorkflowSchemaVersion(str, Enum):
+    V2 = "2.0.0"
+
+
+class EdgeSemantic(str, Enum):
+    LLM = "llm"
+    TOOL = "tool"
+    PROMPT = "prompt"
+    CONFIG = "config"
+    CUSTOM = "custom"
+
+
+class DomainNode(BaseModel):
+    id: str
+    kind: NodeType
+    name: str
+    description: str | None = None
+    config: dict[str, Any] = Field(default_factory=dict)
+    advanced_settings: dict[str, Any] = Field(default_factory=dict)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class DomainEdge(BaseModel):
+    id: str
+    source: str
+    target: str
+    semantic: EdgeSemantic | None = None
+    label: str | None = None
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class WorkflowGraph(BaseModel):
+    nodes: dict[str, DomainNode] = Field(default_factory=dict)
+    node_order: list[str] = Field(default_factory=list)
+    edges: dict[str, DomainEdge] = Field(default_factory=dict)
+    edge_order: list[str] = Field(default_factory=list)
+
+
+class LayoutState(BaseModel):
+    positions: dict[str, Position] = Field(default_factory=dict)
+
+
+class SourceState(BaseModel):
+    yaml: str = ""
+    raw_blocks: list[RawYamlBlock] = Field(default_factory=list)
+
+
 class WorkflowDocument(BaseModel):
+    schema_version: WorkflowSchemaVersion = WorkflowSchemaVersion.V2
     id: str
     name: str
     description: str | None = None
-    nodes: list[GraphNode] = Field(default_factory=list)
-    edges: list[GraphEdge] = Field(default_factory=list)
-    raw_blocks: list[RawYamlBlock] = Field(default_factory=list)
-    source_yaml: str = ""
+    graph: WorkflowGraph = Field(default_factory=WorkflowGraph)
+    layout: LayoutState = Field(default_factory=LayoutState)
+    source: SourceState = Field(default_factory=SourceState)
     metadata: dict[str, Any] = Field(default_factory=dict)
 
 

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+import re
 import shutil
 import subprocess
 import sys
@@ -18,6 +20,28 @@ SERVER_HEALTH_CACHE_TTL_SECONDS = SETTINGS.server_health_cache_ttl_seconds
 _server_health_cache: dict[
     tuple[str, str, tuple[tuple[str, str], ...]], tuple[float, ServerHealthResponse]
 ] = {}
+_ENV_REFERENCE_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
+_ENV_ASSIGNMENT_RE = re.compile(r"^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$")
+_NAT_ENV_FILES = (
+    ".env",
+    ".env.local",
+    "apps/api/.env",
+    "apps/api/.env.local",
+    "apps/web/.env.local",
+)
+_NAT_ENV_KEYS = {"GROQ_API_KEY", "OPENAI_API_KEY", "NVIDIA_API_KEY"}
+_NAT_CLI_FAILURE_MARKERS = (
+    "api_key client option must be set",
+    "invalid_api_key",
+    "invalid api key",
+    "error code: 401",
+    "401 unauthorized",
+)
+
+
+def _append_unique(items: list[str], item: str) -> None:
+    if item not in items:
+        items.append(item)
 
 
 def _health_cache_key(request: ServerHealthRequest) -> tuple[str, str, tuple[tuple[str, str], ...]]:
@@ -59,9 +83,7 @@ async def execute_run(request: RunRequest) -> RunResult:
     if request.mode == RunMode.CLI and not request.input_message.strip():
         raise ValueError("CLI mode requires `input_message`.")
     if request.mode == RunMode.SERVER and not _has_server_input(request):
-        raise ValueError(
-            "Server mode requires `input_message` or `additional_payload.messages`."
-        )
+        raise ValueError("Server mode requires `input_message` or `additional_payload.messages`.")
 
     observer = LocalRunObserver()
     request_payload = {
@@ -158,6 +180,12 @@ async def check_server_health(
     if not healthy:
         if not reachable:
             detail = "Unable to reach NAT server."
+            _append_unique(
+                hints,
+                "Server mode requires a separate `nat serve` process. "
+                "Use CLI mode for local runs, or start NAT with "
+                "`uv run nat serve --config_file <config.yml> --port 8100`.",
+            )
         elif route_available is False:
             detail = f"Server is reachable, but route `{route}` is not advertised by OpenAPI."
 
@@ -257,7 +285,11 @@ def _build_server_payload(request: RunRequest) -> dict[str, object]:
         return payload
 
     # OpenAI-compatible chat routes require messages and do not need input_message.
-    if "messages" not in payload and "input_message" not in payload and request.input_message.strip():
+    if (
+        "messages" not in payload
+        and "input_message" not in payload
+        and request.input_message.strip()
+    ):
         payload["input_message"] = request.input_message
 
     return payload
@@ -379,6 +411,100 @@ def _strip_process_output(value: str | bytes | None) -> str:
     return value.strip()
 
 
+def _parse_env_file(path: Path) -> dict[str, str]:
+    values: dict[str, str] = {}
+    if not path.exists():
+        return values
+
+    for line in path.read_text(encoding="utf-8").splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+
+        match = _ENV_ASSIGNMENT_RE.match(stripped)
+        if not match:
+            continue
+
+        key, raw_value = match.groups()
+        if key not in _NAT_ENV_KEYS:
+            continue
+
+        value = raw_value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
+            value = value[1:-1]
+        values[key] = value
+
+    return values
+
+
+def _build_nat_subprocess_env() -> dict[str, str]:
+    env = dict(os.environ)
+    for relative_path in _NAT_ENV_FILES:
+        for key, value in _parse_env_file(SETTINGS.repo_root / relative_path).items():
+            if value and not env.get(key):
+                env[key] = value
+    return env
+
+
+def _missing_referenced_env_vars(yaml_text: str, env: dict[str, str]) -> list[str]:
+    return sorted({name for name in _ENV_REFERENCE_RE.findall(yaml_text) if not env.get(name)})
+
+
+def _nat_cli_hints(
+    stdout: str,
+    stderr: str,
+    *,
+    missing_env_vars: list[str] | None = None,
+) -> list[str]:
+    hints: list[str] = []
+    for key in missing_env_vars or []:
+        _append_unique(
+            hints,
+            f"Workflow config references `${{{key}}}`, but `{key}` is not set. "
+            "Add it to `.env.local`/`.env` or export it before running NAT.",
+        )
+
+    combined = f"{stdout}\n{stderr}".lower()
+    if (
+        "no module named 'langchain_core'" in combined
+        or 'no module named "langchain_core"' in combined
+        or "no registered conversion" in combined
+        or "invalid llm config and wrapper" in combined
+    ):
+        _append_unique(
+            hints,
+            "NAT's LangChain plugin is missing or not registered. "
+            "Run `npm run setup:api` to sync the backend uv environment.",
+        )
+
+    if "api_key client option must be set" in combined:
+        _append_unique(
+            hints,
+            "The Groq examples need `GROQ_API_KEY`. "
+            "The Test Run input reached the backend; NAT failed while building the LLM client.",
+        )
+
+    if (
+        "invalid_api_key" in combined
+        or "invalid api key" in combined
+        or "error code: 401" in combined
+        or "401 unauthorized" in combined
+    ):
+        _append_unique(
+            hints,
+            "The model server rejected the API key. Check `GROQ_API_KEY`, then rerun the workflow.",
+        )
+
+    return hints
+
+
+def _nat_cli_failed(returncode: int, stdout: str, stderr: str) -> bool:
+    if returncode != 0:
+        return True
+    combined = f"{stdout}\n{stderr}".lower()
+    return any(marker in combined for marker in _NAT_CLI_FAILURE_MARKERS)
+
+
 async def _run_via_cli(request: RunRequest, observer: LocalRunObserver) -> RunResult:
     nat_binary = _resolve_nat_binary()
     if not nat_binary:
@@ -396,6 +522,11 @@ async def _run_via_cli(request: RunRequest, observer: LocalRunObserver) -> RunRe
         )
 
     yaml_text = document_to_yaml(request.document)
+    nat_env = _build_nat_subprocess_env()
+    missing_env_vars = _missing_referenced_env_vars(yaml_text, nat_env)
+    for hint in _nat_cli_hints("", "", missing_env_vars=missing_env_vars):
+        observer.on_warning(hint)
+
     temp_dir = Path(request.document.metadata.get("project_root", Path.cwd()))
     temp_dir.mkdir(parents=True, exist_ok=True)
     config_path = temp_dir / ".nat-editor-run.yml"
@@ -418,6 +549,7 @@ async def _run_via_cli(request: RunRequest, observer: LocalRunObserver) -> RunRe
             text=True,
             check=False,
             timeout=SETTINGS.nat_run_timeout_seconds,
+            env=nat_env,
         )
     except subprocess.TimeoutExpired as exc:
         stdout = _strip_process_output(exc.stdout)
@@ -454,16 +586,19 @@ async def _run_via_cli(request: RunRequest, observer: LocalRunObserver) -> RunRe
         observer.on_log(stdout)
     if stderr:
         observer.on_warning(stderr)
+    for hint in _nat_cli_hints(stdout, stderr):
+        observer.on_warning(hint)
 
     payload = {
         "returncode": completed.returncode,
         "stdout": stdout,
         "stderr": stderr,
+        "missing_env_vars": missing_env_vars,
     }
     observer.on_finish(payload)
     return _build_result(
         observer,
-        status="completed" if completed.returncode == 0 else "failed",
+        status="failed" if _nat_cli_failed(completed.returncode, stdout, stderr) else "completed",
         transport="cli",
         output_text=stdout or stderr,
         response_payload=payload,

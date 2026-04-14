@@ -16,8 +16,13 @@ import {
 } from "reactflow";
 import { useShallow } from "zustand/react/shallow";
 
-import type { GraphNode as DomainNode } from "@/lib/types";
+import type {
+  GraphEdge as DomainEdge,
+  GraphNode as DomainNode,
+  Position as DomainPosition,
+} from "@/lib/types";
 import { nodeAccent, stringifyValue, titleForNodeType } from "@/lib/utils";
+import { edgeDisplayLabel, orderedGraphEdges, orderedGraphNodes } from "@/lib/workflow";
 import { useEditorStore } from "@/store/editor-store";
 
 const WorkflowNode = memo(
@@ -28,7 +33,7 @@ const WorkflowNode = memo(
     return (
       <div
         className={`min-w-[220px] rounded-md border px-3 py-3 shadow-panel ${nodeAccent(
-          node.type,
+          node.kind,
         )} ${data.selected ? "ring-2 ring-accent/60" : ""}`}
       >
         <Handle type="target" position={Position.Left} className="!border-none !bg-accentCool" />
@@ -36,7 +41,7 @@ const WorkflowNode = memo(
           <div className="min-w-0">
             <p className="truncate text-sm font-semibold">{node.name}</p>
             <p className="mt-1 text-[11px] uppercase tracking-wide text-muted">
-              {titleForNodeType(node.type)}
+              {titleForNodeType(node.kind)}
             </p>
           </div>
         </div>
@@ -71,13 +76,13 @@ const nodeTypes = {
 };
 
 const EMPTY_NODES: DomainNode[] = [];
-const EMPTY_EDGES: Array<{ id: string; source: string; target: string; label?: string | null }> =
-  [];
+const EMPTY_EDGES: DomainEdge[] = [];
+const EMPTY_POSITIONS: Record<string, DomainPosition> = {};
+const DEFAULT_NODE_POSITION: DomainPosition = { x: 0, y: 0 };
 
 function CanvasInner() {
   const {
-    domainNodes,
-    domainEdges,
+    activeDocument,
     selectedNodeId,
     setSelectedNodeId,
     setNodePosition,
@@ -87,8 +92,7 @@ function CanvasInner() {
     addNodeFromComponent,
   } = useEditorStore(
     useShallow((state) => ({
-      domainNodes: state.activeProject?.document.nodes ?? EMPTY_NODES,
-      domainEdges: state.activeProject?.document.edges ?? EMPTY_EDGES,
+      activeDocument: state.activeProject?.document ?? null,
       selectedNodeId: state.selectedNodeId,
       setSelectedNodeId: state.setSelectedNodeId,
       setNodePosition: state.setNodePosition,
@@ -101,20 +105,36 @@ function CanvasInner() {
   const { screenToFlowPosition } = useReactFlow();
   const nodeCacheRef = useRef<Map<string, FlowNode>>(new Map());
   const edgeCacheRef = useRef<Map<string, FlowEdge>>(new Map());
+  const domainNodes = useMemo(
+    () => (activeDocument ? orderedGraphNodes(activeDocument) : EMPTY_NODES),
+    [activeDocument],
+  );
+  const domainEdges = useMemo(
+    () => (activeDocument ? orderedGraphEdges(activeDocument) : EMPTY_EDGES),
+    [activeDocument],
+  );
+  const nodePositions = activeDocument?.layout.positions ?? EMPTY_POSITIONS;
 
   const nodes = useMemo(() => {
     const nextCache = new Map<string, FlowNode>();
     const mapped = domainNodes.map((node) => {
       const selected = node.id === selectedNodeId;
+      const nodePosition = nodePositions[node.id] ?? DEFAULT_NODE_POSITION;
       const previous = nodeCacheRef.current.get(node.id);
-      if (previous && previous.data.node === node && previous.data.selected === selected) {
+      if (
+        previous &&
+        previous.data.node === node &&
+        previous.data.selected === selected &&
+        previous.position.x === nodePosition.x &&
+        previous.position.y === nodePosition.y
+      ) {
         nextCache.set(node.id, previous);
         return previous;
       }
       const nextNode: FlowNode = {
         id: node.id,
         type: "workflowNode",
-        position: node.position,
+        position: nodePosition,
         data: {
           node,
           selected,
@@ -125,26 +145,30 @@ function CanvasInner() {
     });
     nodeCacheRef.current = nextCache;
     return mapped;
-  }, [domainNodes, selectedNodeId]);
+  }, [domainNodes, nodePositions, selectedNodeId]);
 
   const edges = useMemo(() => {
     const nextCache = new Map<string, FlowEdge>();
     const mapped = domainEdges.map((edge) => {
+      const label = edgeDisplayLabel(edge);
       const previous = edgeCacheRef.current.get(edge.id);
       if (
         previous &&
         previous.source === edge.source &&
         previous.target === edge.target &&
-        previous.label === edge.label
+        previous.label === label
       ) {
         nextCache.set(edge.id, previous);
         return previous;
       }
       const nextEdge: FlowEdge = {
-        ...edge,
-        animated: edge.label === "llm",
+        id: edge.id,
+        source: edge.source,
+        target: edge.target,
+        label,
+        animated: label === "llm",
         style: {
-          stroke: edge.label === "tool" ? "#ff9b54" : edge.label === "llm" ? "#4dd4c0" : "#6b746f",
+          stroke: label === "tool" ? "#ff9b54" : label === "llm" ? "#4dd4c0" : "#6b746f",
           strokeWidth: 1.5,
         },
         labelStyle: { fill: "#cdd4cf", fontSize: 10 },

@@ -1,135 +1,165 @@
 {
+  "schema_version": "2.0.0",
   "id": "workflow-document",
   "name": "Groq LLM + Tool",
   "description": "Minimal NAT workflow wired to Groq's OpenAI-compatible endpoint.",
-  "nodes": [
-    {
-      "id": "workflow-root",
-      "name": "Workflow Root",
-      "type": "workflowRoot",
-      "description": "Main NAT workflow entry.",
-      "position": {
+  "graph": {
+    "nodes": {
+      "workflow-root": {
+        "id": "workflow-root",
+        "name": "Workflow Root",
+        "description": "Main NAT workflow entry.",
+        "config": {
+          "_type": "react_agent",
+          "llm_name": "support_llm",
+          "tool_names": [
+            "current_datetime",
+            "calculator"
+          ],
+          "verbose": true
+        },
+        "advanced_settings": {},
+        "metadata": {
+          "origin_section": "workflow"
+        },
+        "kind": "workflowRoot"
+      },
+      "prompt-node": {
+        "id": "prompt-node",
+        "name": "System Prompt",
+        "description": "Prompt content stored under workflow configuration.",
+        "config": {
+          "content": "You are a concise operations assistant. Use the calculator when arithmetic matters.\nAvailable tools:\n{tools}\nTool names: {tool_names}"
+        },
+        "advanced_settings": {},
+        "metadata": {
+          "origin_section": "workflow"
+        },
+        "kind": "prompt"
+      },
+      "llm-1": {
+        "id": "llm-1",
+        "name": "support_llm",
+        "description": "Primary Groq chat model",
+        "config": {
+          "_type": "openai",
+          "model_name": "llama-3.3-70b-versatile",
+          "base_url": "https://api.groq.com/openai/v1",
+          "api_key": "${GROQ_API_KEY}",
+          "temperature": 0.2,
+          "max_tokens": 512,
+          "request_timeout": 60
+        },
+        "advanced_settings": {},
+        "metadata": {
+          "origin_section": "llms"
+        },
+        "kind": "llm"
+      },
+      "tool-1": {
+        "id": "tool-1",
+        "name": "current_datetime",
+        "description": "Return the current time",
+        "config": {
+          "_type": "current_datetime",
+          "description": "Return the current date and time."
+        },
+        "advanced_settings": {},
+        "metadata": {
+          "origin_section": "functions"
+        },
+        "kind": "tool"
+      },
+      "tool-2": {
+        "id": "tool-2",
+        "name": "calculator",
+        "description": "Evaluate arithmetic expressions",
+        "config": {
+          "_type": "calculator",
+          "description": "Evaluate arithmetic expressions."
+        },
+        "advanced_settings": {},
+        "metadata": {
+          "origin_section": "functions"
+        },
+        "kind": "tool"
+      }
+    },
+    "node_order": [
+      "workflow-root",
+      "prompt-node",
+      "llm-1",
+      "tool-1",
+      "tool-2"
+    ],
+    "edges": {
+      "workflow-to-prompt": {
+        "id": "workflow-to-prompt",
+        "source": "workflow-root",
+        "target": "prompt-node",
+        "label": null,
+        "semantic": "prompt",
+        "metadata": {}
+      },
+      "workflow-root-llm-1": {
+        "id": "workflow-root-llm-1",
+        "source": "workflow-root",
+        "target": "llm-1",
+        "label": null,
+        "semantic": "llm",
+        "metadata": {}
+      },
+      "workflow-root-tool-1": {
+        "id": "workflow-root-tool-1",
+        "source": "workflow-root",
+        "target": "tool-1",
+        "label": null,
+        "semantic": "tool",
+        "metadata": {}
+      },
+      "workflow-root-tool-2": {
+        "id": "workflow-root-tool-2",
+        "source": "workflow-root",
+        "target": "tool-2",
+        "label": null,
+        "semantic": "tool",
+        "metadata": {}
+      }
+    },
+    "edge_order": [
+      "workflow-to-prompt",
+      "workflow-root-llm-1",
+      "workflow-root-tool-1",
+      "workflow-root-tool-2"
+    ]
+  },
+  "layout": {
+    "positions": {
+      "workflow-root": {
         "x": 320,
         "y": 160
       },
-      "config": {
-        "_type": "react_agent",
-        "llm_name": "support_llm",
-        "tool_names": [
-          "current_datetime",
-          "calculator"
-        ],
-        "verbose": true
-      },
-      "advanced_settings": {},
-      "metadata": {
-        "origin_section": "workflow"
-      }
-    },
-    {
-      "id": "prompt-node",
-      "name": "System Prompt",
-      "type": "prompt",
-      "description": "Prompt content stored under workflow configuration.",
-      "position": {
+      "prompt-node": {
         "x": 40,
         "y": 120
       },
-      "config": {
-        "content": "You are a concise operations assistant. Use the calculator when arithmetic matters.\nAvailable tools:\n{tools}\nTool names: {tool_names}"
-      },
-      "advanced_settings": {},
-      "metadata": {
-        "origin_section": "workflow"
-      }
-    },
-    {
-      "id": "llm-1",
-      "name": "support_llm",
-      "type": "llm",
-      "description": "Primary Groq chat model",
-      "position": {
+      "llm-1": {
         "x": 640,
         "y": 80
       },
-      "config": {
-        "_type": "openai",
-        "model_name": "llama-3.3-70b-versatile",
-        "base_url": "https://api.groq.com/openai/v1",
-        "api_key": "${GROQ_API_KEY}",
-        "temperature": 0.2,
-        "max_tokens": 512,
-        "request_timeout": 60
-      },
-      "advanced_settings": {},
-      "metadata": {
-        "origin_section": "llms"
-      }
-    },
-    {
-      "id": "tool-1",
-      "name": "current_datetime",
-      "type": "tool",
-      "description": "Return the current time",
-      "position": {
+      "tool-1": {
         "x": 640,
         "y": 360
       },
-      "config": {
-        "_type": "current_datetime",
-        "description": "Return the current date and time."
-      },
-      "advanced_settings": {},
-      "metadata": {
-        "origin_section": "functions"
-      }
-    },
-    {
-      "id": "tool-2",
-      "name": "calculator",
-      "type": "tool",
-      "description": "Evaluate arithmetic expressions",
-      "position": {
+      "tool-2": {
         "x": 640,
         "y": 540
-      },
-      "config": {
-        "_type": "calculator",
-        "description": "Evaluate arithmetic expressions."
-      },
-      "advanced_settings": {},
-      "metadata": {
-        "origin_section": "functions"
       }
     }
-  ],
-  "edges": [
-    {
-      "id": "workflow-to-prompt",
-      "source": "workflow-root",
-      "target": "prompt-node",
-      "label": "prompt"
-    },
-    {
-      "id": "workflow-root-llm-1",
-      "source": "workflow-root",
-      "target": "llm-1",
-      "label": "llm"
-    },
-    {
-      "id": "workflow-root-tool-1",
-      "source": "workflow-root",
-      "target": "tool-1",
-      "label": "tool"
-    },
-    {
-      "id": "workflow-root-tool-2",
-      "source": "workflow-root",
-      "target": "tool-2",
-      "label": "tool"
-    }
-  ],
-  "raw_blocks": [],
-  "source_yaml": "workflow:\n  _type: react_agent\n  llm_name: support_llm\n  tool_names:\n    - current_datetime\n    - calculator\n  verbose: true\n  description: Minimal NAT workflow wired to Groq's OpenAI-compatible endpoint.\n  system_prompt: |\n    You are a concise operations assistant. Use the calculator when arithmetic matters.\n    Available tools:\n    {tools}\n    Tool names: {tool_names}\nllms:\n  support_llm:\n    _type: openai\n    model_name: llama-3.3-70b-versatile\n    base_url: https://api.groq.com/openai/v1\n    api_key: ${GROQ_API_KEY}\n    temperature: 0.2\n    max_tokens: 512\n    request_timeout: 60\nfunctions:\n  current_datetime:\n    _type: current_datetime\n    description: Return the current date and time.\n  calculator:\n    _type: calculator\n    description: Evaluate arithmetic expressions.\n",
+  },
+  "source": {
+    "yaml": "workflow:\n  _type: react_agent\n  llm_name: support_llm\n  tool_names:\n    - current_datetime\n    - calculator\n  verbose: true\n  description: Minimal NAT workflow wired to Groq's OpenAI-compatible endpoint.\n  system_prompt: |\n    You are a concise operations assistant. Use the calculator when arithmetic matters.\n    Available tools:\n    {tools}\n    Tool names: {tool_names}\nllms:\n  support_llm:\n    _type: openai\n    model_name: llama-3.3-70b-versatile\n    base_url: https://api.groq.com/openai/v1\n    api_key: ${GROQ_API_KEY}\n    temperature: 0.2\n    max_tokens: 512\n    request_timeout: 60\nfunctions:\n  current_datetime:\n    _type: current_datetime\n    description: Return the current date and time.\n  calculator:\n    _type: calculator\n    description: Evaluate arithmetic expressions.\n",
+    "raw_blocks": []
+  },
   "metadata": {}
 }

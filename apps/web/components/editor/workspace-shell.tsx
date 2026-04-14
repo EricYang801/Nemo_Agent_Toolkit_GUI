@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
-import { Download, Home, Save, ShieldCheck } from "lucide-react";
+import { Download, Home, Redo2, Save, ShieldCheck, Undo2 } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
 
 import { BottomTabs } from "@/components/editor/bottom-tabs";
@@ -25,6 +25,10 @@ export function WorkspaceShell() {
     saveProject,
     validateActive,
     refreshYaml,
+    undo,
+    redo,
+    undoCount,
+    redoCount,
   } = useEditorStore(
     useShallow((state) => ({
       booting: state.booting,
@@ -36,12 +40,49 @@ export function WorkspaceShell() {
       saveProject: state.saveProject,
       validateActive: state.validateActive,
       refreshYaml: state.refreshYaml,
+      undo: state.undo,
+      redo: state.redo,
+      undoCount: state.undoStack.length,
+      redoCount: state.redoStack.length,
     })),
   );
 
   useEffect(() => {
     void loadBootstrap();
   }, [loadBootstrap]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      const isEditable =
+        target?.tagName === "INPUT" || target?.tagName === "TEXTAREA" || target?.isContentEditable;
+      if (isEditable) {
+        return;
+      }
+
+      const isModifierPressed = event.metaKey || event.ctrlKey;
+      if (!isModifierPressed) {
+        return;
+      }
+
+      const key = event.key.toLowerCase();
+      if (key === "z" && !event.shiftKey) {
+        event.preventDefault();
+        undo();
+        return;
+      }
+
+      if (key === "y" || (key === "z" && event.shiftKey)) {
+        event.preventDefault();
+        redo();
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [redo, undo]);
 
   if (booting && !activeProject) {
     return (
@@ -92,6 +133,14 @@ export function WorkspaceShell() {
                 <Button variant="secondary" onClick={() => void validateActive()}>
                   <ShieldCheck className="mr-2 h-4 w-4" />
                   Validate
+                </Button>
+                <Button variant="secondary" onClick={() => undo()} disabled={undoCount === 0}>
+                  <Undo2 className="mr-2 h-4 w-4" />
+                  Undo
+                </Button>
+                <Button variant="secondary" onClick={() => redo()} disabled={redoCount === 0}>
+                  <Redo2 className="mr-2 h-4 w-4" />
+                  Redo
                 </Button>
                 <Button onClick={() => void saveProject()} disabled={saving}>
                   <Save className="mr-2 h-4 w-4" />

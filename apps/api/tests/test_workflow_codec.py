@@ -1,4 +1,4 @@
-from app.models import GraphNode, NodeType, Position, WorkflowDocument
+from app.models import DomainNode, LayoutState, NodeType, Position, WorkflowDocument, WorkflowGraph
 from app.services.validation import validate_document, validate_yaml
 from app.services.workflow_codec import document_from_yaml, document_to_yaml
 
@@ -27,8 +27,8 @@ custom_security:
 
 def test_import_preserves_raw_block():
     document = document_from_yaml(SAMPLE_YAML, "Sample")
-    assert len(document.raw_blocks) == 1
-    assert document.raw_blocks[0].top_level_key == "custom_security"
+    assert len(document.source.raw_blocks) == 1
+    assert document.source.raw_blocks[0].top_level_key == "custom_security"
 
 
 def test_export_contains_sections():
@@ -55,7 +55,7 @@ llms:
 """,
         "Groq Sample",
     )
-    llm_node = next(node for node in document.nodes if node.type == NodeType.LLM)
+    llm_node = next(node for node in document.graph.nodes.values() if node.kind == NodeType.LLM)
     assert llm_node.config["base_url"] == "https://api.groq.com/openai/v1"
     assert llm_node.config["api_key"] == "<set-groq-api-key>"
     assert llm_node.config["request_timeout"] == 60
@@ -75,7 +75,7 @@ llms:
 """,
         "Groq Sample",
     )
-    llm_node = next(node for node in document.nodes if node.type == NodeType.LLM)
+    llm_node = next(node for node in document.graph.nodes.values() if node.kind == NodeType.LLM)
     assert llm_node.config["api_key"] == "${GROQ_API_KEY}"
     assert "api_key_var" not in llm_node.config
 
@@ -97,7 +97,7 @@ llms:
 """,
         "Desc Test",
     )
-    llm_node = next(node for node in document.nodes if node.type == NodeType.LLM)
+    llm_node = next(node for node in document.graph.nodes.values() if node.kind == NodeType.LLM)
     llm_node.description = "Display-only LLM note"
 
     rendered = document_to_yaml(document)
@@ -110,16 +110,18 @@ def test_validation_catches_missing_tool_reference():
     document = WorkflowDocument(
         id="doc",
         name="Broken Workflow",
-        nodes=[
-            GraphNode(
-                id="workflow-root",
-                name="Workflow Root",
-                type=NodeType.WORKFLOW_ROOT,
-                position=Position(x=0, y=0),
-                config={"_type": "react_agent", "tool_names": ["missing_tool"]},
-            )
-        ],
-        edges=[],
+        graph=WorkflowGraph(
+            nodes={
+                "workflow-root": DomainNode(
+                    id="workflow-root",
+                    name="Workflow Root",
+                    kind=NodeType.WORKFLOW_ROOT,
+                    config={"_type": "react_agent", "tool_names": ["missing_tool"]},
+                )
+            },
+            node_order=["workflow-root"],
+        ),
+        layout=LayoutState(positions={"workflow-root": Position(x=0, y=0)}),
     )
     issues = validate_document(document)
     assert any(issue.path == "workflow.tool_names" for issue in issues)

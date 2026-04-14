@@ -1,29 +1,39 @@
-from app.models import GraphNode, NodeType, Position, WorkflowDocument
+from app.models import DomainNode, LayoutState, NodeType, Position, WorkflowDocument, WorkflowGraph
 from app.services.validation import validate_document
 
 
-def _workflow_root() -> GraphNode:
-    return GraphNode(
+def _workflow_root() -> DomainNode:
+    return DomainNode(
         id="workflow-root",
         name="Workflow Root",
-        type=NodeType.WORKFLOW_ROOT,
-        position=Position(x=0, y=0),
+        kind=NodeType.WORKFLOW_ROOT,
         config={"_type": "react_agent", "tool_names": []},
         metadata={"origin_section": "workflow"},
     )
 
 
-def test_general_section_with_phoenix_block_is_valid():
-    document = WorkflowDocument(
+def _document(nodes: list[DomainNode]) -> WorkflowDocument:
+    return WorkflowDocument(
         id="doc",
         name="Optional section validation",
-        nodes=[
+        graph=WorkflowGraph(
+            nodes={node.id: node for node in nodes},
+            node_order=[node.id for node in nodes],
+        ),
+        layout=LayoutState(
+            positions={node.id: Position(x=0, y=0) for node in nodes},
+        ),
+    )
+
+
+def test_general_section_with_phoenix_block_is_valid():
+    document = _document(
+        [
             _workflow_root(),
-            GraphNode(
+            DomainNode(
                 id="config-general",
                 name="general",
-                type=NodeType.CONFIG_BLOCK,
-                position=Position(x=0, y=0),
+                kind=NodeType.CONFIG_BLOCK,
                 config={
                     "telemetry": {
                         "tracing": {
@@ -37,8 +47,7 @@ def test_general_section_with_phoenix_block_is_valid():
                 },
                 metadata={"origin_section": "general"},
             ),
-        ],
-        edges=[],
+        ]
     )
 
     issues = validate_document(document)
@@ -47,16 +56,13 @@ def test_general_section_with_phoenix_block_is_valid():
 
 
 def test_optional_sections_report_type_mismatches():
-    document = WorkflowDocument(
-        id="doc",
-        name="Optional section type mismatch",
-        nodes=[
+    document = _document(
+        [
             _workflow_root(),
-            GraphNode(
+            DomainNode(
                 id="config-eval",
                 name="eval",
-                type=NodeType.CONFIG_BLOCK,
-                position=Position(x=0, y=0),
+                kind=NodeType.CONFIG_BLOCK,
                 config={
                     "enabled": "yes",
                     "metrics": "faithfulness",
@@ -64,16 +70,14 @@ def test_optional_sections_report_type_mismatches():
                 },
                 metadata={"origin_section": "eval"},
             ),
-            GraphNode(
+            DomainNode(
                 id="config-retrievers",
                 name="retrievers",
-                type=NodeType.CONFIG_BLOCK,
-                position=Position(x=0, y=0),
+                kind=NodeType.CONFIG_BLOCK,
                 config={"default": "vector"},
                 metadata={"origin_section": "retrievers"},
             ),
-        ],
-        edges=[],
+        ]
     )
 
     issues = validate_document(document)

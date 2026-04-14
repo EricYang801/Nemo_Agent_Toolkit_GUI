@@ -1,53 +1,71 @@
 import { describe, expect, it } from "vitest";
 
 import type { ComponentDefinition, WorkflowDocument } from "@/lib/types";
-import { createNodeFromComponent, syncRootReferences } from "@/lib/workflow";
+import {
+  createEmptyWorkflowDocument,
+  createNodeFromComponent,
+  syncRootReferences,
+} from "@/lib/workflow";
 
 describe("syncRootReferences", () => {
   it("syncs workflow llm_name and tool_names from graph edges", () => {
     const document: WorkflowDocument = {
+      schema_version: "2.0.0",
       id: "doc",
       name: "sample",
-      nodes: [
-        {
-          id: "workflow-root",
-          name: "Workflow Root",
-          type: "workflowRoot",
-          position: { x: 0, y: 0 },
-          config: { _type: "react_agent", tool_names: ["old_tool"], llm_name: "old_llm" },
-          advanced_settings: {},
-          metadata: {},
+      graph: {
+        nodes: {
+          "workflow-root": {
+            id: "workflow-root",
+            name: "Workflow Root",
+            kind: "workflowRoot",
+            config: { _type: "react_agent", tool_names: ["old_tool"], llm_name: "old_llm" },
+            advanced_settings: {},
+            metadata: {},
+          },
+          "llm-main": {
+            id: "llm-main",
+            name: "llm_main",
+            kind: "llm",
+            config: { _type: "nim" },
+            advanced_settings: {},
+            metadata: {},
+          },
+          "tool-search": {
+            id: "tool-search",
+            name: "search_docs",
+            kind: "tool",
+            config: { _type: "custom_tool" },
+            advanced_settings: {},
+            metadata: {},
+          },
         },
-        {
-          id: "llm-main",
-          name: "llm_main",
-          type: "llm",
-          position: { x: 0, y: 0 },
-          config: { _type: "nim" },
-          advanced_settings: {},
-          metadata: {},
+        node_order: ["workflow-root", "llm-main", "tool-search"],
+        edges: {
+          "root-llm": {
+            id: "root-llm",
+            source: "workflow-root",
+            target: "llm-main",
+            semantic: "llm",
+            metadata: {},
+          },
+          "root-tool": {
+            id: "root-tool",
+            source: "workflow-root",
+            target: "tool-search",
+            semantic: "tool",
+            metadata: {},
+          },
         },
-        {
-          id: "tool-search",
-          name: "search_docs",
-          type: "tool",
-          position: { x: 0, y: 0 },
-          config: { _type: "custom_tool" },
-          advanced_settings: {},
-          metadata: {},
-        },
-      ],
-      edges: [
-        { id: "root-llm", source: "workflow-root", target: "llm-main", label: "llm" },
-        { id: "root-tool", source: "workflow-root", target: "tool-search", label: "tool" },
-      ],
-      raw_blocks: [],
-      source_yaml: "",
+        edge_order: ["root-llm", "root-tool"],
+      },
+      layout: { positions: {} },
+      source: { yaml: "", raw_blocks: [] },
       metadata: {},
     };
 
     const result = syncRootReferences(document);
-    const root = result.nodes.find((node) => node.id === "workflow-root");
+    const root = result.graph.nodes["workflow-root"];
 
     expect(root?.config.llm_name).toBe("llm_main");
     expect(root?.config.tool_names).toEqual(["search_docs"]);
@@ -65,10 +83,15 @@ describe("createNodeFromComponent", () => {
       defaults: { _type: "custom_tool", timeout: 30 },
     };
 
-    const node = createNodeFromComponent(component, [], undefined, () => "tool-fixed-id");
+    const { node } = createNodeFromComponent(
+      component,
+      createEmptyWorkflowDocument("test"),
+      undefined,
+      () => "tool-fixed-id",
+    );
 
     expect(node.id).toBe("tool-fixed-id");
-    expect(node.type).toBe("tool");
+    expect(node.kind).toBe("tool");
     expect(node.name).toBe("tool_1");
     expect(node.metadata.origin_section).toBe("functions");
     expect(node.config._type).toBe("custom_tool");
@@ -93,7 +116,12 @@ describe("createNodeFromComponent", () => {
       },
     };
 
-    const node = createNodeFromComponent(component, [], undefined, () => "config-fixed-id");
+    const { node } = createNodeFromComponent(
+      component,
+      createEmptyWorkflowDocument("test"),
+      undefined,
+      () => "config-fixed-id",
+    );
 
     expect(node.id).toBe("config-fixed-id");
     expect(node.name).toBe("general");

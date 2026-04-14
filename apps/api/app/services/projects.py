@@ -75,9 +75,11 @@ def _load_project_from_dir(project_dir: Path, is_example: bool = False) -> Proje
     metadata = _read_json(metadata_path)
     if workflow_path.exists():
         workflow_payload = _read_json(workflow_path)
-        workflow_payload["source_yaml"] = (
-            yaml_path.read_text(encoding="utf-8") if yaml_path.exists() else ""
-        )
+        source_payload = workflow_payload.get("source")
+        if not isinstance(source_payload, dict):
+            raise ValueError(f"Workflow document must use the v2 source shape: {workflow_path}")
+        source_payload["yaml"] = yaml_path.read_text(encoding="utf-8") if yaml_path.exists() else ""
+        workflow_payload["source"] = source_payload
     elif yaml_path.exists():
         workflow_document = document_from_yaml(
             yaml_path.read_text(encoding="utf-8"), metadata.get("name")
@@ -118,7 +120,11 @@ def save_project(project: Project) -> Project:
     project_dir = Path(project.root_path)
     project_dir.mkdir(parents=True, exist_ok=True)
     workflow_yaml = document_to_yaml(project.document)
-    document = project.document.model_copy(update={"source_yaml": workflow_yaml})
+    document = project.document.model_copy(
+        update={
+            "source": project.document.source.model_copy(update={"yaml": workflow_yaml}),
+        }
+    )
     persisted = project.model_copy(
         update={
             "document": document,

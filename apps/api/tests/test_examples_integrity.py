@@ -26,5 +26,5 @@ def test_example_configs_are_parseable_into_workflow_document():
     for example_dir in (path for path in EXAMPLES_ROOT.iterdir() if path.is_dir()):
         yaml_text = (example_dir / "config.yml").read_text(encoding="utf-8")
         document = document_from_yaml(yaml_text, document_name=example_dir.name)
-        assert document.nodes
+        assert document.graph.nodes
         assert document.name == example_dir.name

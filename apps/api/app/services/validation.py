@@ -208,13 +208,14 @@ def _validate_optional_config_block(
 
 def validate_document(document: WorkflowDocument) -> list[ValidationIssue]:
     issues: list[ValidationIssue] = []
-    root_nodes = [node for node in document.nodes if node.type == NodeType.WORKFLOW_ROOT]
+    nodes = list(document.graph.nodes.values())
+    root_nodes = [node for node in nodes if node.kind == NodeType.WORKFLOW_ROOT]
     if not root_nodes:
         issues.append(
             ValidationIssue(
                 severity=IssueSeverity.ERROR,
                 message="Workflow root node is required.",
-                path="nodes",
+                path="graph.nodes",
             )
         )
         return issues
@@ -224,26 +225,26 @@ def validate_document(document: WorkflowDocument) -> list[ValidationIssue]:
             ValidationIssue(
                 severity=IssueSeverity.ERROR,
                 message="Only one workflow root node is supported in this MVP.",
-                path="nodes",
+                path="graph.nodes",
             )
         )
 
     for node_type in (NodeType.LLM, NodeType.TOOL):
-        names = [node.name for node in document.nodes if node.type == node_type]
+        names = [node.name for node in nodes if node.kind == node_type]
         duplicates = [name for name, count in Counter(names).items() if count > 1]
         for duplicate in duplicates:
             issues.append(
                 ValidationIssue(
                     severity=IssueSeverity.ERROR,
                     message=f"Duplicate {node_type.value} name `{duplicate}`.",
-                    path="nodes",
+                    path="graph.nodes",
                     category="schema",
                 )
             )
 
     root = root_nodes[0]
-    llm_nodes = {node.name: node for node in document.nodes if node.type == NodeType.LLM}
-    tool_nodes = {node.name: node for node in document.nodes if node.type == NodeType.TOOL}
+    llm_nodes = {node.name: node for node in nodes if node.kind == NodeType.LLM}
+    tool_nodes = {node.name: node for node in nodes if node.kind == NodeType.TOOL}
     llm_name = root.config.get("llm_name")
     if isinstance(llm_name, str) and llm_name and llm_name not in llm_nodes:
         issues.append(
@@ -280,18 +281,18 @@ def validate_document(document: WorkflowDocument) -> list[ValidationIssue]:
             )
         )
 
-    for raw_block in document.raw_blocks:
+    for raw_block in document.source.raw_blocks:
         issues.append(
             ValidationIssue(
                 severity=IssueSeverity.INFO,
                 message=f"`{raw_block.top_level_key}` is preserved as a source-only raw block.",
-                path=f"raw_blocks.{raw_block.top_level_key}",
+                path=f"source.raw_blocks.{raw_block.top_level_key}",
                 category="raw-block",
             )
         )
 
-    for node in document.nodes:
-        if node.type != NodeType.CONFIG_BLOCK:
+    for node in nodes:
+        if node.kind != NodeType.CONFIG_BLOCK:
             continue
 
         section = str(node.metadata.get("origin_section") or node.name).strip().lower()

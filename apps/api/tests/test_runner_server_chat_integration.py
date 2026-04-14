@@ -91,12 +91,12 @@ class _StubNatHandler(BaseHTTPRequestHandler):
 
 def _document_payload() -> dict:
     return {
+        "schema_version": "2.0.0",
         "id": "workflow-document",
         "name": "Integration",
-        "nodes": [],
-        "edges": [],
-        "raw_blocks": [],
-        "source_yaml": "",
+        "graph": {"nodes": {}, "node_order": [], "edges": {}, "edge_order": []},
+        "layout": {"positions": {}},
+        "source": {"yaml": "", "raw_blocks": []},
         "metadata": {},
     }
 

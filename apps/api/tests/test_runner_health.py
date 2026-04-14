@@ -78,6 +78,9 @@ def test_server_health_unreachable_url_returns_unhealthy():
     assert payload["healthy"] is False
     assert payload["detail"] == "Unable to reach NAT server."
     assert isinstance(payload["hints"], list)
+    assert any(
+        "Server mode requires a separate `nat serve` process" in hint for hint in payload["hints"]
+    )
 
 
 @pytest.mark.anyio

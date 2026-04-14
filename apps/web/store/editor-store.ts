@@ -16,16 +16,112 @@ import type {
   ValidationIssue,
 } from "@/lib/types";
 import { makeId } from "@/lib/utils";
-import { createNodeFromComponent, syncRootReferences } from "@/lib/workflow";
+import {
+  createNodeFromComponent,
+  documentYaml,
+  edgeSemanticForTarget,
+  firstGraphNodeId,
+  orderedGraphEdges,
+  orderedGraphNodes,
+  syncRootReferences,
+  withDocumentYaml,
+} from "@/lib/workflow";
 
 type ActiveTab = "yaml" | "validation" | "run" | "logs";
 const YAML_SYNC_DELAY_MS = 450;
 const YAML_SYNC_FAST_DELAY_MS = 180;
+const HISTORY_LIMIT = 120;
+const HISTORY_MERGE_WINDOW_MS = 900;
+
+interface HistorySnapshot {
+  project: Project;
+  selectedNodeId: string | null;
+  yamlDraft: string;
+  signature: string;
+}
+
+interface HistoryMutationMarker {
+  key: string;
+  at: number;
+}
+
+function deepClone<T>(value: T): T {
+  if (typeof structuredClone === "function") {
+    return structuredClone(value);
+  }
+  return JSON.parse(JSON.stringify(value)) as T;
+}
+
+function captureHistorySnapshot(state: EditorState): HistorySnapshot | null {
+  if (!state.activeProject) {
+    return null;
+  }
+  const project = deepClone(state.activeProject);
+  const signature = JSON.stringify({
+    project,
+    selectedNodeId: state.selectedNodeId,
+    yamlDraft: state.yamlDraft,
+  });
+  return {
+    project,
+    selectedNodeId: state.selectedNodeId,
+    yamlDraft: state.yamlDraft,
+    signature,
+  };
+}
+
+function appendHistorySnapshot(
+  stack: HistorySnapshot[],
+  snapshot: HistorySnapshot,
+): HistorySnapshot[] {
+  const last = stack[stack.length - 1];
+  if (last && last.signature === snapshot.signature) {
+    return stack;
+  }
+  const next = [...stack, snapshot];
+  return next.length > HISTORY_LIMIT ? next.slice(next.length - HISTORY_LIMIT) : next;
+}
 
 let yamlSyncTimer: ReturnType<typeof globalThis.setTimeout> | null = null;
 let latestYamlRequestId = 0;
 let yamlRequestsInFlight = 0;
 let yamlSyncAbortController: AbortController | null = null;
+let lastSuccessfulYamlSyncKey: string | null = null;
+let lastSuccessfulYamlOutput: string | null = null;
+let lastHistoryMutation: HistoryMutationMarker | null = null;
+
+function resetHistoryMergeWindow() {
+  lastHistoryMutation = null;
+}
+
+function captureHistorySnapshotForMutation(
+  state: EditorState,
+  actionKey: string,
+): HistorySnapshot | null {
+  const snapshot = captureHistorySnapshot(state);
+  if (!snapshot) {
+    return null;
+  }
+
+  const now = Date.now();
+  if (
+    lastHistoryMutation &&
+    lastHistoryMutation.key === actionKey &&
+    now - lastHistoryMutation.at <= HISTORY_MERGE_WINDOW_MS
+  ) {
+    lastHistoryMutation = {
+      key: actionKey,
+      at: now,
+    };
+    return null;
+  }
+
+  lastHistoryMutation = {
+    key: actionKey,
+    at: now,
+  };
+  return snapshot;
+}
 
 function clearScheduledYamlSync() {
   if (yamlSyncTimer) {
@@ -45,6 +141,9 @@ function invalidateYamlSyncState() {
   latestYamlRequestId += 1;
   clearScheduledYamlSync();
   abortInFlightYamlSync();
+  lastSuccessfulYamlSyncKey = null;
+  lastSuccessfulYamlOutput = null;
+  resetHistoryMergeWindow();
 }
 
 function scheduleYamlSync(get: () => EditorState, delay = YAML_SYNC_DELAY_MS) {
@@ -73,6 +172,8 @@ interface EditorState {
   serverHealth: ServerHealthResponse | null;
   activeTab: ActiveTab;
   toasts: ToastRecord[];
+  undoStack: HistorySnapshot[];
+  redoStack: HistorySnapshot[];
   loadBootstrap: () => Promise<void>;
   createProject: (payload: { name: string; description?: string }) => Promise<void>;
   importYamlProject: (payload: {
@@ -113,6 +214,8 @@ interface EditorState {
     output_schema: Record<string, unknown>;
     module_path: string;
   }) => Promise<void>;
+  undo: () => void;
+  redo: () => void;
   pushToast: (toast: Omit<ToastRecord, "id">) => void;
   dismissToast: (id: string) => void;
 }
@@ -148,6 +251,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   serverHealth: null,
   activeTab: "yaml",
   toasts: [],
+  undoStack: [],
+  redoStack: [],
   async loadBootstrap() {
     set({ booting: true });
     try {
@@ -187,10 +292,12 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       const project = attachProjectRoot(await api.createProject(payload));
       set({
         activeProject: project,
-        yamlDraft: project.document.source_yaml,
-        selectedNodeId: project.document.nodes[0]?.id ?? null,
+        yamlDraft: documentYaml(project.document),
+        selectedNodeId: firstGraphNodeId(project.document),
         validationIssues: [],
         serverHealth: null,
+        undoStack: [],
+        redoStack: [],
         activeTab: "yaml",
       });
       get().pushToast({ tone: "success", title: "Project created" });
@@ -209,10 +316,12 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       const project = attachProjectRoot(await api.importYamlProject(payload));
       set({
         activeProject: project,
-        yamlDraft: project.document.source_yaml,
-        selectedNodeId: project.document.nodes[0]?.id ?? null,
+        yamlDraft: documentYaml(project.document),
+        selectedNodeId: firstGraphNodeId(project.document),
         validationIssues: [],
         serverHealth: null,
+        undoStack: [],
+        redoStack: [],
         activeTab: "yaml",
       });
       get().pushToast({ tone: "success", title: "YAML imported" });
@@ -231,10 +340,12 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       const project = attachProjectRoot(await api.openExample(slug));
       set({
         activeProject: project,
-        yamlDraft: project.document.source_yaml,
-        selectedNodeId: project.document.nodes[0]?.id ?? null,
+        yamlDraft: documentYaml(project.document),
+        selectedNodeId: firstGraphNodeId(project.document),
         validationIssues: [],
         serverHealth: null,
+        undoStack: [],
+        redoStack: [],
         activeTab: "yaml",
       });
       await get().loadBootstrap();
@@ -252,10 +363,12 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       const project = attachProjectRoot(await api.openProject({ project_id: projectId }));
       set({
         activeProject: project,
-        yamlDraft: project.document.source_yaml,
-        selectedNodeId: project.document.nodes[0]?.id ?? null,
+        yamlDraft: documentYaml(project.document),
+        selectedNodeId: firstGraphNodeId(project.document),
         validationIssues: [],
         serverHealth: null,
+        undoStack: [],
+        redoStack: [],
         activeTab: "yaml",
       });
     } catch (error) {
@@ -272,10 +385,12 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       const project = attachProjectRoot(await api.openProject({ path }));
       set({
         activeProject: project,
-        yamlDraft: project.document.source_yaml,
-        selectedNodeId: project.document.nodes[0]?.id ?? null,
+        yamlDraft: documentYaml(project.document),
+        selectedNodeId: firstGraphNodeId(project.document),
         validationIssues: [],
         serverHealth: null,
+        undoStack: [],
+        redoStack: [],
         activeTab: "yaml",
       });
       await get().loadBootstrap();
@@ -296,6 +411,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       validationIssues: [],
       runResult: null,
       serverHealth: null,
+      undoStack: [],
+      redoStack: [],
       activeTab: "yaml",
     });
   },
@@ -308,7 +425,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       const current = get().activeProject;
       if (!current) return;
       const saved = attachProjectRoot(await api.saveProject(current));
-      set({ activeProject: saved, yamlDraft: saved.document.source_yaml });
+      set({ activeProject: saved, yamlDraft: documentYaml(saved.document) });
       get().pushToast({ tone: "success", title: "Project saved" });
       await get().loadBootstrap();
     } catch (error) {
@@ -345,18 +462,30 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       const currentProject = get().activeProject;
       if (!currentProject) return;
       const syncedDocument = syncRootReferences(currentProject.document);
+      const syncKey = JSON.stringify(syncedDocument);
+      if (syncKey === lastSuccessfulYamlSyncKey && lastSuccessfulYamlOutput !== null) {
+        const latestProject = get().activeProject;
+        if (!latestProject) return;
+        set({
+          activeProject: {
+            ...latestProject,
+            document: withDocumentYaml(syncedDocument, lastSuccessfulYamlOutput),
+          },
+          yamlDraft: lastSuccessfulYamlOutput,
+        });
+        return;
+      }
       const exported = await api.exportWorkflow(syncedDocument, controller.signal);
       if (requestId !== latestYamlRequestId) {
         return;
       }
+      lastSuccessfulYamlSyncKey = syncKey;
+      lastSuccessfulYamlOutput = exported.yaml;
       const latestProject = get().activeProject;
       if (!latestProject) return;
       const nextProject = {
         ...latestProject,
-        document: {
-          ...syncRootReferences(latestProject.document),
-          source_yaml: exported.yaml,
-        },
+        document: withDocumentYaml(syncRootReferences(latestProject.document), exported.yaml),
       };
       set({ activeProject: nextProject, yamlDraft: exported.yaml });
       if (!silent) {
@@ -384,6 +513,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   async applyYamlDraft() {
     const project = get().activeProject;
     if (!project) return;
+    const historySnapshot = captureHistorySnapshotForMutation(get(), "apply-yaml");
     invalidateYamlSyncState();
     try {
       const document = await api.importWorkflow({
@@ -394,10 +524,14 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         ...project,
         document,
       });
-      set({
+      set((state) => ({
         activeProject: nextProject,
-        selectedNodeId: nextProject.document.nodes[0]?.id ?? null,
-      });
+        selectedNodeId: firstGraphNodeId(nextProject.document),
+        undoStack: historySnapshot
+          ? appendHistorySnapshot(state.undoStack, historySnapshot)
+          : state.undoStack,
+        redoStack: historySnapshot ? [] : state.redoStack,
+      }));
       get().pushToast({ tone: "success", title: "Canvas updated from YAML" });
       await get().validateActive();
     } catch (error) {
@@ -453,12 +587,13 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   async addNodeFromComponent(componentId, position) {
     const project = get().activeProject;
     if (!project) return;
+    const historySnapshot = captureHistorySnapshot(get());
     const component = get().catalog.find((entry) => entry.id === componentId);
     if (!component) return;
 
     if (
       component.node_type === "workflowRoot" &&
-      project.document.nodes.some((node) => node.type === "workflowRoot")
+      orderedGraphNodes(project.document).some((node) => node.kind === "workflowRoot")
     ) {
       get().pushToast({
         tone: "info",
@@ -467,140 +602,231 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       return;
     }
 
+    const created = createNodeFromComponent(component, project.document, position);
     const nextDocument = syncRootReferences({
       ...project.document,
-      nodes: [
-        ...project.document.nodes,
-        createNodeFromComponent(component, project.document.nodes, position),
-      ],
+      graph: {
+        ...project.document.graph,
+        nodes: {
+          ...project.document.graph.nodes,
+          [created.node.id]: created.node,
+        },
+        node_order: [...project.document.graph.node_order, created.node.id],
+      },
+      layout: {
+        ...project.document.layout,
+        positions: {
+          ...project.document.layout.positions,
+          [created.node.id]: created.position,
+        },
+      },
     });
-    set({
+    set((state) => ({
       activeProject: {
         ...project,
         document: nextDocument,
       },
-    });
+      undoStack: historySnapshot
+        ? appendHistorySnapshot(state.undoStack, historySnapshot)
+        : state.undoStack,
+      redoStack: historySnapshot ? [] : state.redoStack,
+    }));
     scheduleYamlSync(get, YAML_SYNC_FAST_DELAY_MS);
   },
   async updateNode(nodeId, updater) {
     const project = get().activeProject;
     if (!project) return;
+    const currentNode = project.document.graph.nodes[nodeId];
+    if (!currentNode) return;
+    const nextNode = updater(currentNode);
+    if (nextNode === currentNode) {
+      return;
+    }
+    const currentSerialized = JSON.stringify(currentNode);
+    const nextSerialized = JSON.stringify(nextNode);
+    if (currentSerialized === nextSerialized) {
+      return;
+    }
+    const historySnapshot = captureHistorySnapshotForMutation(get(), `update-node:${nodeId}`);
     const nextDocument = syncRootReferences({
       ...project.document,
-      nodes: project.document.nodes.map((node) => (node.id === nodeId ? updater(node) : node)),
+      graph: {
+        ...project.document.graph,
+        nodes: {
+          ...project.document.graph.nodes,
+          [nodeId]: nextNode,
+        },
+      },
     });
-    set({
+    set((state) => ({
       activeProject: {
         ...project,
         document: nextDocument,
       },
-    });
+      undoStack: historySnapshot
+        ? appendHistorySnapshot(state.undoStack, historySnapshot)
+        : state.undoStack,
+      redoStack: historySnapshot ? [] : state.redoStack,
+    }));
     scheduleYamlSync(get);
   },
   async removeNode(nodeId) {
     const project = get().activeProject;
     if (!project) return;
-    const target = project.document.nodes.find((node) => node.id === nodeId);
+    const target = project.document.graph.nodes[nodeId];
     if (!target) return;
-    if (target.type === "workflowRoot") {
+    if (target.kind === "workflowRoot") {
       get().pushToast({
         tone: "error",
         title: "Workflow root cannot be removed",
       });
       return;
     }
+    const historySnapshot = captureHistorySnapshotForMutation(get(), "remove-node");
+    const nextNodes = { ...project.document.graph.nodes };
+    delete nextNodes[nodeId];
+    const nextEdges = { ...project.document.graph.edges };
+    for (const edge of Object.values(project.document.graph.edges)) {
+      if (edge.source === nodeId || edge.target === nodeId) {
+        delete nextEdges[edge.id];
+      }
+    }
+    const nextPositions = { ...project.document.layout.positions };
+    delete nextPositions[nodeId];
     const nextDocument = syncRootReferences({
       ...project.document,
-      nodes: project.document.nodes.filter((node) => node.id !== nodeId),
-      edges: project.document.edges.filter(
-        (edge) => edge.source !== nodeId && edge.target !== nodeId,
-      ),
+      graph: {
+        ...project.document.graph,
+        nodes: nextNodes,
+        node_order: project.document.graph.node_order.filter((itemId) => itemId !== nodeId),
+        edges: nextEdges,
+        edge_order: project.document.graph.edge_order.filter((edgeId) => nextEdges[edgeId]),
+      },
+      layout: {
+        ...project.document.layout,
+        positions: nextPositions,
+      },
     });
-    set({
+    set((state) => ({
       activeProject: {
         ...project,
         document: nextDocument,
       },
       selectedNodeId:
-        get().selectedNodeId === nodeId
-          ? (nextDocument.nodes[0]?.id ?? null)
-          : get().selectedNodeId,
-    });
+        state.selectedNodeId === nodeId ? firstGraphNodeId(nextDocument) : state.selectedNodeId,
+      undoStack: historySnapshot
+        ? appendHistorySnapshot(state.undoStack, historySnapshot)
+        : state.undoStack,
+      redoStack: historySnapshot ? [] : state.redoStack,
+    }));
     scheduleYamlSync(get, YAML_SYNC_FAST_DELAY_MS);
   },
   setNodePosition(nodeId, position) {
     const project = get().activeProject;
     if (!project) return;
-    set({
+    const currentPosition = project.document.layout.positions[nodeId];
+    if (currentPosition && currentPosition.x === position.x && currentPosition.y === position.y) {
+      return;
+    }
+    const historySnapshot = captureHistorySnapshotForMutation(get(), `move-node:${nodeId}`);
+    set((state) => ({
       activeProject: {
         ...project,
         document: {
           ...project.document,
-          nodes: project.document.nodes.map((node) =>
-            node.id === nodeId
-              ? {
-                  ...node,
-                  position,
-                }
-              : node,
-          ),
+          layout: {
+            ...project.document.layout,
+            positions: {
+              ...project.document.layout.positions,
+              [nodeId]: position,
+            },
+          },
         },
       },
-    });
+      undoStack: historySnapshot
+        ? appendHistorySnapshot(state.undoStack, historySnapshot)
+        : state.undoStack,
+      redoStack: historySnapshot ? [] : state.redoStack,
+    }));
   },
   async connectNodes(connection) {
     const project = get().activeProject;
     if (!project || !connection.source || !connection.target) return;
-    const edgeExists = project.document.edges.some(
+    if (connection.source === connection.target) {
+      return;
+    }
+    const edgeExists = orderedGraphEdges(project.document).some(
       (edge) => edge.source === connection.source && edge.target === connection.target,
     );
     if (edgeExists) return;
-    const sourceNode = project.document.nodes.find((node) => node.id === connection.source);
-    const targetNode = project.document.nodes.find((node) => node.id === connection.target);
+    const historySnapshot = captureHistorySnapshotForMutation(
+      get(),
+      `connect:${connection.source}:${connection.target}`,
+    );
+    const sourceNode = project.document.graph.nodes[connection.source];
+    const targetNode = project.document.graph.nodes[connection.target];
+    const semantic = edgeSemanticForTarget(targetNode);
     const label =
-      targetNode?.type === "llm"
-        ? "llm"
-        : targetNode?.type === "tool"
-          ? "tool"
-          : targetNode?.type === "prompt"
-            ? "prompt"
-            : String(targetNode?.metadata.origin_section ?? "config");
+      semantic === "config" ? String(targetNode?.metadata.origin_section ?? "config") : null;
+    const edgeId = makeId("edge");
 
     const nextDocument = syncRootReferences({
       ...project.document,
-      edges: [
-        ...project.document.edges,
-        {
-          id: makeId("edge"),
-          source: connection.source,
-          target: connection.target,
-          label,
-        } satisfies GraphEdge,
-      ],
+      graph: {
+        ...project.document.graph,
+        edges: {
+          ...project.document.graph.edges,
+          [edgeId]: {
+            id: edgeId,
+            source: connection.source,
+            target: connection.target,
+            semantic,
+            label,
+            metadata: {},
+          } satisfies GraphEdge,
+        },
+        edge_order: [...project.document.graph.edge_order, edgeId],
+      },
     });
 
-    set({
+    set((state) => ({
       activeProject: {
         ...project,
         document: nextDocument,
       },
       selectedNodeId: targetNode?.id ?? sourceNode?.id ?? null,
-    });
+      undoStack: historySnapshot
+        ? appendHistorySnapshot(state.undoStack, historySnapshot)
+        : state.undoStack,
+      redoStack: historySnapshot ? [] : state.redoStack,
+    }));
     scheduleYamlSync(get, YAML_SYNC_FAST_DELAY_MS);
   },
   async removeEdge(edgeId) {
     const project = get().activeProject;
     if (!project) return;
+    if (!project.document.graph.edges[edgeId]) return;
+    const historySnapshot = captureHistorySnapshotForMutation(get(), "remove-edge");
+    const nextEdges = { ...project.document.graph.edges };
+    delete nextEdges[edgeId];
     const nextDocument = syncRootReferences({
       ...project.document,
-      edges: project.document.edges.filter((edge) => edge.id !== edgeId),
+      graph: {
+        ...project.document.graph,
+        edges: nextEdges,
+        edge_order: project.document.graph.edge_order.filter((itemId) => itemId !== edgeId),
+      },
     });
-    set({
+    set((state) => ({
       activeProject: {
         ...project,
         document: nextDocument,
       },
-    });
+      undoStack: historySnapshot
+        ? appendHistorySnapshot(state.undoStack, historySnapshot)
+        : state.undoStack,
+      redoStack: historySnapshot ? [] : state.redoStack,
+    }));
     scheduleYamlSync(get, YAML_SYNC_FAST_DELAY_MS);
   },
   async runWorkflow(payload) {
@@ -676,6 +902,46 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         detail: error instanceof Error ? error.message : "Unable to generate tool starter.",
       });
     }
+  },
+  undo() {
+    const state = get();
+    if (!state.activeProject || state.undoStack.length === 0) return;
+
+    invalidateYamlSyncState();
+    const previous = state.undoStack[state.undoStack.length - 1];
+    const currentSnapshot = captureHistorySnapshot(state);
+
+    set({
+      activeProject: deepClone(previous.project),
+      selectedNodeId: previous.selectedNodeId,
+      yamlDraft: previous.yamlDraft,
+      validationIssues: [],
+      undoStack: state.undoStack.slice(0, -1),
+      redoStack: currentSnapshot
+        ? appendHistorySnapshot(state.redoStack, currentSnapshot)
+        : state.redoStack,
+    });
+    resetHistoryMergeWindow();
+  },
+  redo() {
+    const state = get();
+    if (!state.activeProject || state.redoStack.length === 0) return;
+
+    invalidateYamlSyncState();
+    const next = state.redoStack[state.redoStack.length - 1];
+    const currentSnapshot = captureHistorySnapshot(state);
+
+    set({
+      activeProject: deepClone(next.project),
+      selectedNodeId: next.selectedNodeId,
+      yamlDraft: next.yamlDraft,
+      validationIssues: [],
+      redoStack: state.redoStack.slice(0, -1),
+      undoStack: currentSnapshot
+        ? appendHistorySnapshot(state.undoStack, currentSnapshot)
+        : state.undoStack,
+    });
+    resetHistoryMergeWindow();
   },
   pushToast(toast) {
     set((state) => ({

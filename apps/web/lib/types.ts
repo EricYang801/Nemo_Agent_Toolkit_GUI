@@ -2,6 +2,8 @@ export type GraphNodeType = "workflowRoot" | "llm" | "tool" | "prompt" | "config
 
 export type IssueSeverity = "error" | "warning" | "info";
 export type RunMode = "cli" | "server";
+export type WorkflowSchemaVersion = "2.0.0";
+export type EdgeSemantic = "llm" | "tool" | "prompt" | "config" | "custom";
 
 export interface Position {
   x: number;
@@ -11,9 +13,8 @@ export interface Position {
 export interface GraphNode {
   id: string;
   name: string;
-  type: GraphNodeType;
+  kind: GraphNodeType;
   description?: string | null;
-  position: Position;
   config: Record<string, unknown>;
   advanced_settings: Record<string, unknown>;
   metadata: Record<string, unknown>;
@@ -23,7 +24,9 @@ export interface GraphEdge {
   id: string;
   source: string;
   target: string;
+  semantic?: EdgeSemantic | null;
   label?: string | null;
+  metadata: Record<string, unknown>;
 }
 
 export interface RawYamlBlock {
@@ -36,14 +39,30 @@ export interface RawYamlBlock {
 }
 
 export interface WorkflowDocument {
+  schema_version: WorkflowSchemaVersion;
   id: string;
   name: string;
   description?: string | null;
-  nodes: GraphNode[];
-  edges: GraphEdge[];
-  raw_blocks: RawYamlBlock[];
-  source_yaml: string;
+  graph: WorkflowGraph;
+  layout: LayoutState;
+  source: SourceState;
   metadata: Record<string, unknown>;
+}
+
+export interface WorkflowGraph {
+  nodes: Record<string, GraphNode>;
+  node_order: string[];
+  edges: Record<string, GraphEdge>;
+  edge_order: string[];
+}
+
+export interface LayoutState {
+  positions: Record<string, Position>;
+}
+
+export interface SourceState {
+  yaml: string;
+  raw_blocks: RawYamlBlock[];
 }
 
 export interface Project {

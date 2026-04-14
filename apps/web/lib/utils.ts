@@ -41,27 +41,6 @@ export function titleForNodeType(nodeType: GraphNodeType) {
   }
 }
 
-export function parseInputValue(raw: string): unknown {
-  const trimmed = raw.trim();
-  if (!trimmed) {
-    return "";
-  }
-  if (trimmed === "true") {
-    return true;
-  }
-  if (trimmed === "false") {
-    return false;
-  }
-  if (!Number.isNaN(Number(trimmed)) && trimmed !== "") {
-    return Number(trimmed);
-  }
-  try {
-    return JSON.parse(trimmed);
-  } catch {
-    return raw;
-  }
-}
-
 export function stringifyValue(value: unknown) {
   if (typeof value === "string") {
     return value;

@@ -3,10 +3,9 @@
 Local-first monorepo for building, validating, previewing, testing, importing, and exporting NVIDIA NeMo Agent Toolkit workflows with a graphical editor.
 
 ## What This Project Does
-uv venv .venv
+
 This repository builds an MVP for a low-code NAT authoring environment:
-uv pip install -e ".[dev]"
-uv pip install "nvidia-nat"
+
 - YAML import/export and source mode
 - validation with syntax/schema/logical issues
 - test runs through either `nat` CLI or an existing NAT API server
@@ -16,9 +15,6 @@ uv pip install "nvidia-nat"
 
 It now includes a Groq-ready LLM preset that uses NAT's `openai` provider against `https://api.groq.com/openai/v1`.
 
-## Why This Shape Fits NAT
-
-The implementation is based on NVIDIA's published NAT documentation:
 ## Monorepo Structure
 
 ```text
@@ -34,15 +30,9 @@ The implementation is based on NVIDIA's published NAT documentation:
 ## Install
 
 ### 1. Backend
-npm run clean:cache
-npm run clean:workspace
 
 ```bash
-cd apps/api
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install -e ".[dev]"
-python -m pip install "nvidia-nat"
+npm run setup:api
 ```
 
 ### 2. Frontend
@@ -54,24 +44,21 @@ npm install
 
 ### 3. Environment
 
-Copy `.env.example` into `.env.local` for the web app or export the variables in your shell.
-If you plan to run the Groq example, set `GROQ_API_KEY` before launching NAT. The example configs reference it as `api_key: ${GROQ_API_KEY}`.
+For frontend public variables, copy `.env.example` into `apps/web/.env.local` or set shell variables before starting the web app.
+For Groq-backed NAT runs, export `GROQ_API_KEY` before launching NAT or put it in repo-root `.env.local` / `.env`. The CLI runner also reads `apps/api/.env.local` and `apps/web/.env.local` for local development.
 
 ## Run
 
 ### Backend
 
 ```bash
-cd apps/api
-source .venv/bin/activate
-uvicorn app.main:app --reload --port 8000
+npm run dev:api
 ```
 
 ### Frontend
 
 ```bash
-cd apps/web
-npm run dev
+npm run dev:web
 ```
 
 Open `http://localhost:3000`.
@@ -81,8 +68,9 @@ Open `http://localhost:3000`.
 Server mode in the editor expects a separate NeMo Agent Toolkit server process.
 
 ```bash
+cd apps/api
 export GROQ_API_KEY=<your-groq-api-key>
-nat serve --config_file examples/simple-llm-tool/config.yml --port 8100
+uv run nat serve --config_file ../../examples/simple-llm-tool/config.yml --port 8100
 ```
 
 Then set the Test Run panel to:
@@ -90,7 +78,7 @@ Then set the Test Run panel to:
 - base URL: `http://localhost:8100`
 - route: `/generate`
 
-The `nat` command used by both CLI mode and Server mode is provided by the `nvidia-nat` package.
+The `nat` command used by both CLI mode and Server mode is provided by the `nvidia-nat[langchain]` package in the backend uv environment.
 
 If you keep the editor backend on `:8000`, do not use `http://localhost:8000` as the NAT server URL.
 
@@ -112,19 +100,17 @@ The Test Run panel now defaults to `CLI mode` to avoid this pitfall and includes
 `examples/simple-llm-tool` is preconfigured for Groq's OpenAI-compatible endpoint. The second example intentionally includes a source-only top-level block so the raw-block handling path is visible immediately.
 `examples/direct-chat-system-prompt` is a direct LLM conversation setup with workflow-level `system_prompt` and no tools.
 
-An additional sample export produced by the editor is included at:
-
-- `examples/gui-exported-from-editor.yml`
-
 ## Main Design Decisions
 
-1. `WorkflowDocument` is the canonical in-memory model.
+1. `WorkflowDocument` is the canonical V2 in-memory model.
 2. The backend is authoritative for YAML import/export/validation and project persistence.
 3. The web editor keeps graph layout state separate from project metadata and run/test state.
 4. Unknown YAML is preserved as `RawYamlBlock` instead of being silently dropped.
 5. Test execution supports both direct CLI invocation and proxying to a running NAT server.
 6. Custom-tool generation follows NAT's documented `FunctionBaseConfig` + `@register_function` + `nat.plugins` entry-point pattern.
 7. Groq support is configured through NAT's OpenAI-compatible backend instead of a custom provider fork.
+8. The V2 normalized workflow contract (`graph` + `layout` + `source`) is the only runtime document shape.
+9. Undo/Redo uses snapshot history with a short merge window so rapid repeated edits become a single undo step.
 
 ## YAML Round-Trip Coverage
 
@@ -156,11 +142,9 @@ npm run lint
 Backend:
 
 ```bash
-cd apps/api
-source .venv/bin/activate
-pytest
-ruff check .
-ruff format --check .
+npm run test:api
+npm run lint:api
+npm run format:api
 ```
 
 Monorepo shortcuts:
@@ -169,7 +153,16 @@ Monorepo shortcuts:
 npm run test:web
 npm run lint:web
 npm run test:api
+npm run lint:api
 ```
+
+Performance gate:
+
+```bash
+npm run perf:api
+```
+
+This command prints API-side YAML parse/export/validation benchmarks for the packaged examples.
 
 ## GUI Smoke Flow
 
@@ -189,7 +182,7 @@ npm run test:api
 - Multi-workflow projects are not implemented in this MVP.
 - Comments inside sections that are regenerated from the graph can still move during export.
 - The custom tool generator emits a clear starter, not a finished production plugin.
-- CLI execution requires `nat` to already be installed in the backend Python environment.
+- Groq examples need `GROQ_API_KEY`; without it, NAT validates but the LLM run fails.
 
 ## Future Expansion
 

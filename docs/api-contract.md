@@ -50,7 +50,7 @@ Persists `project.json`, `workflow.json`, and `config.yml`.
 
 ### `POST /api/workflows/import`
 
-Parses YAML into the canonical `WorkflowDocument`.
+Parses YAML into the canonical V2 `WorkflowDocument`.
 
 ### `POST /api/workflows/export`
 
@@ -61,6 +61,31 @@ Response:
 ```json
 {
   "yaml": "workflow:\n  _type: react_agent\n..."
+}
+```
+
+`WorkflowDocument` shape:
+
+```json
+{
+  "schema_version": "2.0.0",
+  "id": "workflow-document",
+  "name": "Sample",
+  "description": null,
+  "graph": {
+    "nodes": {},
+    "node_order": [],
+    "edges": {},
+    "edge_order": []
+  },
+  "layout": {
+    "positions": {}
+  },
+  "source": {
+    "yaml": "",
+    "raw_blocks": []
+  },
+  "metadata": {}
 }
 ```
 
@@ -111,12 +136,22 @@ Example payload for chat completions:
     "max_tokens": 200
   },
   "document": {
+    "schema_version": "2.0.0",
     "id": "workflow-document",
     "name": "Sample",
-    "nodes": [],
-    "edges": [],
-    "raw_blocks": [],
-    "source_yaml": "",
+    "graph": {
+      "nodes": {},
+      "node_order": [],
+      "edges": {},
+      "edge_order": []
+    },
+    "layout": {
+      "positions": {}
+    },
+    "source": {
+      "yaml": "",
+      "raw_blocks": []
+    },
     "metadata": {}
   }
 }
@@ -165,4 +200,3 @@ Generates a local custom-tool starter that follows NAT's `FunctionBaseConfig` + 
 2. The web app mirrors the payload shapes in TypeScript and validates user-entered forms with Zod.
 3. `WorkflowDocument` is the shared conceptual model across save/import/export/validate/run flows.
 4. Future hardening path: export OpenAPI from FastAPI and generate TS clients, but the MVP keeps the contract readable and hand-maintained.
-

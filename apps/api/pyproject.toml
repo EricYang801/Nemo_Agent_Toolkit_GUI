@@ -5,11 +5,12 @@ description = "FastAPI backend for a local-first NeMo Agent Toolkit workflow edi
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
-  "fastapi>=0.115,<1.0",
+  "fastapi>=0.120,<1.0",
   "uvicorn[standard]>=0.34,<1.0",
   "pydantic>=2.10,<3.0",
   "ruamel.yaml>=0.18,<1.0",
-  "httpx>=0.27,<0.28"
+  "httpx>=0.27,<0.28",
+  "nvidia-nat[langchain]==1.6.0"
 ]
 
 [project.optional-dependencies]
@@ -35,4 +36,3 @@ ignore = ["E501"]
 
 [tool.ruff.format]
 quote-style = "double"
-

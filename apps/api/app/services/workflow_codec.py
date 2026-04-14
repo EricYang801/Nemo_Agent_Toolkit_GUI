@@ -7,7 +7,18 @@ from typing import Any
 from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap
 
-from app.models import GraphEdge, GraphNode, NodeType, Position, RawYamlBlock, WorkflowDocument
+from app.models import (
+    DomainEdge,
+    DomainNode,
+    EdgeSemantic,
+    LayoutState,
+    NodeType,
+    Position,
+    RawYamlBlock,
+    SourceState,
+    WorkflowDocument,
+    WorkflowGraph,
+)
 
 RECOGNIZED_OPTIONAL_SECTIONS = {"general", "eval", "memory", "retrievers", "embedders"}
 RECOGNIZED_TOP_LEVEL = {"workflow", "llms", "functions", *RECOGNIZED_OPTIONAL_SECTIONS}
@@ -84,30 +95,56 @@ def _split_config(
     return config, advanced
 
 
+def _ordered_ids(order: list[str], mapping: dict[str, Any]) -> list[str]:
+    seen: set[str] = set()
+    ordered: list[str] = []
+    for item_id in order:
+        if item_id in mapping and item_id not in seen:
+            ordered.append(item_id)
+            seen.add(item_id)
+    for item_id in mapping:
+        if item_id not in seen:
+            ordered.append(item_id)
+            seen.add(item_id)
+    return ordered
+
+
+def _ordered_nodes(document: WorkflowDocument) -> list[DomainNode]:
+    return [
+        document.graph.nodes[node_id]
+        for node_id in _ordered_ids(document.graph.node_order, document.graph.nodes)
+    ]
+
+
+def _ordered_edges(document: WorkflowDocument) -> list[DomainEdge]:
+    return [
+        document.graph.edges[edge_id]
+        for edge_id in _ordered_ids(document.graph.edge_order, document.graph.edges)
+    ]
+
+
 def build_default_document(name: str = "Untitled Workflow") -> WorkflowDocument:
-    root = GraphNode(
+    root = DomainNode(
         id="workflow-root",
         name="Workflow Root",
-        type=NodeType.WORKFLOW_ROOT,
+        kind=NodeType.WORKFLOW_ROOT,
         description="Main NAT workflow entry.",
-        position=Position(x=280, y=140),
         config={"_type": "react_agent", "verbose": True, "tool_names": []},
     )
-    return WorkflowDocument(
+    document = WorkflowDocument(
         id="workflow-document",
         name=name,
         description="Local-first NAT workflow project",
-        nodes=[root],
-        edges=[],
-        raw_blocks=[],
-        source_yaml=document_to_yaml(
-            WorkflowDocument(
-                id="workflow-document",
-                name=name,
-                description="Local-first NAT workflow project",
-                nodes=[root],
+        graph=WorkflowGraph(nodes={root.id: root}, node_order=[root.id]),
+        layout=LayoutState(positions={root.id: Position(x=280, y=140)}),
+    )
+    return document.model_copy(
+        update={
+            "source": SourceState(
+                yaml=document_to_yaml(document),
+                raw_blocks=[],
             )
-        ),
+        }
     )
 
 
@@ -117,25 +154,36 @@ def document_from_yaml(yaml_text: str, document_name: str | None = None) -> Work
     if not isinstance(data, dict):
         raise ValueError("Top-level YAML content must be a mapping.")
 
-    nodes: list[GraphNode] = []
-    edges: list[GraphEdge] = []
+    nodes: dict[str, DomainNode] = {}
+    node_order: list[str] = []
+    positions: dict[str, Position] = {}
+    edges: dict[str, DomainEdge] = {}
+    edge_order: list[str] = []
     raw_blocks: list[RawYamlBlock] = []
+
+    def add_node(node: DomainNode, position: Position) -> None:
+        nodes[node.id] = node
+        node_order.append(node.id)
+        positions[node.id] = position
+
+    def add_edge(edge: DomainEdge) -> None:
+        edges[edge.id] = edge
+        edge_order.append(edge.id)
 
     workflow_section = _mapping(data.get("workflow", {}))
     root_config, root_advanced = _split_config(workflow_section, WORKFLOW_FIELDS | {"description"})
     for prompt_field in PROMPT_FIELDS:
         root_advanced.pop(prompt_field, None)
-    root_node = GraphNode(
+    root_node = DomainNode(
         id="workflow-root",
         name="Workflow Root",
-        type=NodeType.WORKFLOW_ROOT,
+        kind=NodeType.WORKFLOW_ROOT,
         description=workflow_section.get("description"),
-        position=Position(x=320, y=160),
         config=root_config,
         advanced_settings=root_advanced,
         metadata={"origin_section": "workflow"},
     )
-    nodes.append(root_node)
+    add_node(root_node, Position(x=320, y=160))
 
     prompt_text = None
     for prompt_field in ("system_prompt", "prompt", "instruction"):
@@ -143,19 +191,21 @@ def document_from_yaml(yaml_text: str, document_name: str | None = None) -> Work
             prompt_text = str(workflow_section[prompt_field])
             break
     if prompt_text:
-        prompt_node = GraphNode(
+        prompt_node = DomainNode(
             id="prompt-node",
             name="System Prompt",
-            type=NodeType.PROMPT,
+            kind=NodeType.PROMPT,
             description="Prompt content stored under workflow configuration.",
-            position=Position(x=40, y=120),
             config={"content": prompt_text},
             metadata={"origin_section": "workflow"},
         )
-        nodes.append(prompt_node)
-        edges.append(
-            GraphEdge(
-                id="workflow-to-prompt", source=root_node.id, target=prompt_node.id, label="prompt"
+        add_node(prompt_node, Position(x=40, y=120))
+        add_edge(
+            DomainEdge(
+                id="workflow-to-prompt",
+                source=root_node.id,
+                target=prompt_node.id,
+                semantic=EdgeSemantic.PROMPT,
             )
         )
 
@@ -166,17 +216,17 @@ def document_from_yaml(yaml_text: str, document_name: str | None = None) -> Work
         config, advanced = _split_config(llm_config, LLM_FIELDS | {"description"})
         llm_id = f"llm-{index}"
         llm_ids_by_name[str(llm_name)] = llm_id
-        nodes.append(
-            GraphNode(
+        add_node(
+            DomainNode(
                 id=llm_id,
                 name=str(llm_name),
-                type=NodeType.LLM,
+                kind=NodeType.LLM,
                 description=llm_config.get("description"),
-                position=Position(x=640, y=80 + ((index - 1) * 180)),
                 config=config,
                 advanced_settings=advanced,
                 metadata={"origin_section": "llms"},
-            )
+            ),
+            Position(x=640, y=80 + ((index - 1) * 180)),
         )
 
     tool_section = _mapping(data.get("functions", {}))
@@ -186,27 +236,27 @@ def document_from_yaml(yaml_text: str, document_name: str | None = None) -> Work
         config, advanced = _split_config(tool_config, TOOL_FIELDS | {"description"})
         tool_id = f"tool-{index}"
         tool_ids_by_name[str(tool_name)] = tool_id
-        nodes.append(
-            GraphNode(
+        add_node(
+            DomainNode(
                 id=tool_id,
                 name=str(tool_name),
-                type=NodeType.TOOL,
+                kind=NodeType.TOOL,
                 description=tool_config.get("description"),
-                position=Position(x=640, y=360 + ((index - 1) * 180)),
                 config=config,
                 advanced_settings=advanced,
                 metadata={"origin_section": "functions"},
-            )
+            ),
+            Position(x=640, y=360 + ((index - 1) * 180)),
         )
 
     llm_name = root_node.config.get("llm_name")
     if isinstance(llm_name, str) and llm_name in llm_ids_by_name:
-        edges.append(
-            GraphEdge(
+        add_edge(
+            DomainEdge(
                 id=f"{root_node.id}-{llm_ids_by_name[llm_name]}",
                 source=root_node.id,
                 target=llm_ids_by_name[llm_name],
-                label="llm",
+                semantic=EdgeSemantic.LLM,
             )
         )
 
@@ -215,12 +265,12 @@ def document_from_yaml(yaml_text: str, document_name: str | None = None) -> Work
         for tool_name in tool_names:
             tool_id = tool_ids_by_name.get(str(tool_name))
             if tool_id:
-                edges.append(
-                    GraphEdge(
+                add_edge(
+                    DomainEdge(
                         id=f"{root_node.id}-{tool_id}",
                         source=root_node.id,
                         target=tool_id,
-                        label="tool",
+                        semantic=EdgeSemantic.TOOL,
                     )
                 )
 
@@ -228,22 +278,24 @@ def document_from_yaml(yaml_text: str, document_name: str | None = None) -> Work
         section_value = data.get(section_name)
         if not isinstance(section_value, dict) or not section_value:
             continue
-        nodes.append(
-            GraphNode(
+        node_id = f"config-{index}"
+        add_node(
+            DomainNode(
                 id=f"config-{index}",
                 name=section_name,
-                type=NodeType.CONFIG_BLOCK,
+                kind=NodeType.CONFIG_BLOCK,
                 description=f"Optional `{section_name}` configuration block.",
-                position=Position(x=40, y=320 + ((index - 1) * 160)),
                 config=_mapping(section_value),
                 metadata={"origin_section": section_name},
-            )
+            ),
+            Position(x=40, y=320 + ((index - 1) * 160)),
         )
-        edges.append(
-            GraphEdge(
+        add_edge(
+            DomainEdge(
                 id=f"{root_node.id}-config-{index}",
                 source=root_node.id,
-                target=f"config-{index}",
+                target=node_id,
+                semantic=EdgeSemantic.CONFIG,
                 label=section_name,
             )
         )
@@ -265,10 +317,14 @@ def document_from_yaml(yaml_text: str, document_name: str | None = None) -> Work
         id="workflow-document",
         name=document_name or "Imported Workflow",
         description=workflow_section.get("description"),
-        nodes=nodes,
-        edges=edges,
-        raw_blocks=raw_blocks,
-        source_yaml=yaml_text,
+        graph=WorkflowGraph(
+            nodes=nodes,
+            node_order=node_order,
+            edges=edges,
+            edge_order=edge_order,
+        ),
+        layout=LayoutState(positions=positions),
+        source=SourceState(yaml=yaml_text, raw_blocks=raw_blocks),
         metadata={
             "unsupported_sections": [block.top_level_key for block in raw_blocks],
         },
@@ -278,8 +334,8 @@ def document_from_yaml(yaml_text: str, document_name: str | None = None) -> Work
 
 def document_to_yaml(document: WorkflowDocument) -> str:
     yaml = _yaml()
-    if document.source_yaml:
-        base = yaml.load(document.source_yaml) or CommentedMap()
+    if document.source.yaml:
+        base = yaml.load(document.source.yaml) or CommentedMap()
         data = base if isinstance(base, dict) else CommentedMap()
     else:
         data = CommentedMap()
@@ -287,8 +343,10 @@ def document_to_yaml(document: WorkflowDocument) -> str:
     for key in RECOGNIZED_TOP_LEVEL:
         data.pop(key, None)
 
-    nodes_by_id = {node.id: node for node in document.nodes}
-    root = next((node for node in document.nodes if node.type == NodeType.WORKFLOW_ROOT), None)
+    ordered_nodes = _ordered_nodes(document)
+    ordered_edges = _ordered_edges(document)
+    nodes_by_id = document.graph.nodes
+    root = next((node for node in ordered_nodes if node.kind == NodeType.WORKFLOW_ROOT), None)
     if root is None:
         raise ValueError("A workflow document must contain a workflow root node.")
 
@@ -298,7 +356,7 @@ def document_to_yaml(document: WorkflowDocument) -> str:
     if root.description:
         workflow_section["description"] = root.description
 
-    prompt_node = next((node for node in document.nodes if node.type == NodeType.PROMPT), None)
+    prompt_node = next((node for node in ordered_nodes if node.kind == NodeType.PROMPT), None)
     if prompt_node:
         prompt_text = prompt_node.config.get("content")
         if prompt_text:
@@ -306,20 +364,20 @@ def document_to_yaml(document: WorkflowDocument) -> str:
 
     connected_llms = [
         nodes_by_id[edge.target].name
-        for edge in document.edges
+        for edge in ordered_edges
         if edge.source == root.id
         and edge.target in nodes_by_id
-        and nodes_by_id[edge.target].type == NodeType.LLM
+        and nodes_by_id[edge.target].kind == NodeType.LLM
     ]
     if connected_llms:
         workflow_section["llm_name"] = connected_llms[0]
 
     connected_tools = [
         nodes_by_id[edge.target].name
-        for edge in document.edges
+        for edge in ordered_edges
         if edge.source == root.id
         and edge.target in nodes_by_id
-        and nodes_by_id[edge.target].type == NodeType.TOOL
+        and nodes_by_id[edge.target].kind == NodeType.TOOL
     ]
     if connected_tools:
         workflow_section["tool_names"] = connected_tools
@@ -329,8 +387,8 @@ def document_to_yaml(document: WorkflowDocument) -> str:
     data["workflow"] = workflow_section
 
     llms = CommentedMap()
-    for node in document.nodes:
-        if node.type != NodeType.LLM:
+    for node in ordered_nodes:
+        if node.kind != NodeType.LLM:
             continue
         entry = CommentedMap()
         entry.update(_normalize_openai_api_key(deepcopy(node.config)))
@@ -341,8 +399,8 @@ def document_to_yaml(document: WorkflowDocument) -> str:
         data["llms"] = llms
 
     functions = CommentedMap()
-    for node in document.nodes:
-        if node.type != NodeType.TOOL:
+    for node in ordered_nodes:
+        if node.kind != NodeType.TOOL:
             continue
         entry = CommentedMap()
         entry.update(deepcopy(node.config))
@@ -353,8 +411,8 @@ def document_to_yaml(document: WorkflowDocument) -> str:
     if functions:
         data["functions"] = functions
 
-    for node in document.nodes:
-        if node.type != NodeType.CONFIG_BLOCK:
+    for node in ordered_nodes:
+        if node.kind != NodeType.CONFIG_BLOCK:
             continue
         origin_section = str(
             node.metadata.get("origin_section") or node.config.get("origin_section") or node.name
@@ -365,14 +423,13 @@ def document_to_yaml(document: WorkflowDocument) -> str:
         payload.pop("origin_section", None)
         data[origin_section] = payload
 
-    for block in document.raw_blocks:
+    modeled_sections = {node.metadata.get("origin_section") for node in ordered_nodes}
+    for block in document.source.raw_blocks:
         block_data = yaml.load(block.yaml)
         if not isinstance(block_data, dict):
             raise ValueError(f"Raw block `{block.top_level_key}` must be a top-level mapping.")
         for key, value in block_data.items():
-            if key in RECOGNIZED_TOP_LEVEL and key not in {
-                node.metadata.get("origin_section") for node in document.nodes
-            }:
+            if key in RECOGNIZED_TOP_LEVEL and key not in modeled_sections:
                 continue
             data[key] = value
 
