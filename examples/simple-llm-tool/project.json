@@ -1,9 +1,0 @@
-{
-  "id": "simple-llm-tool",
-  "name": "Groq LLM + Tool",
-  "description": "Minimal NAT workflow wired to Groq's OpenAI-compatible endpoint.",
-  "workflow_file": "config.yml",
-  "document_file": "workflow.json",
-  "updated_at": "2026-04-13T00:00:00+00:00",
-  "is_example": true
-}
