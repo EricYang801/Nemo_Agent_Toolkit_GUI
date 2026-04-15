@@ -233,6 +233,33 @@ function attachProjectRoot(project: Project): Project {
   };
 }
 
+function projectActivationState(
+  project: Project,
+): Pick<
+  EditorState,
+  | "activeProject"
+  | "yamlDraft"
+  | "selectedNodeId"
+  | "validationIssues"
+  | "runResult"
+  | "serverHealth"
+  | "undoStack"
+  | "redoStack"
+  | "activeTab"
+> {
+  return {
+    activeProject: project,
+    yamlDraft: documentYaml(project.document),
+    selectedNodeId: firstGraphNodeId(project.document),
+    validationIssues: [],
+    runResult: null,
+    serverHealth: null,
+    undoStack: [],
+    redoStack: [],
+    activeTab: "yaml",
+  };
+}
+
 export const useEditorStore = create<EditorState>((set, get) => ({
   booting: true,
   saving: false,
@@ -290,16 +317,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     invalidateYamlSyncState();
     try {
       const project = attachProjectRoot(await api.createProject(payload));
-      set({
-        activeProject: project,
-        yamlDraft: documentYaml(project.document),
-        selectedNodeId: firstGraphNodeId(project.document),
-        validationIssues: [],
-        serverHealth: null,
-        undoStack: [],
-        redoStack: [],
-        activeTab: "yaml",
-      });
+      set(projectActivationState(project));
       get().pushToast({ tone: "success", title: "Project created" });
       await get().loadBootstrap();
     } catch (error) {
@@ -314,16 +332,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     invalidateYamlSyncState();
     try {
       const project = attachProjectRoot(await api.importYamlProject(payload));
-      set({
-        activeProject: project,
-        yamlDraft: documentYaml(project.document),
-        selectedNodeId: firstGraphNodeId(project.document),
-        validationIssues: [],
-        serverHealth: null,
-        undoStack: [],
-        redoStack: [],
-        activeTab: "yaml",
-      });
+      set(projectActivationState(project));
       get().pushToast({ tone: "success", title: "YAML imported" });
       await get().loadBootstrap();
     } catch (error) {
@@ -338,16 +347,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     invalidateYamlSyncState();
     try {
       const project = attachProjectRoot(await api.openExample(slug));
-      set({
-        activeProject: project,
-        yamlDraft: documentYaml(project.document),
-        selectedNodeId: firstGraphNodeId(project.document),
-        validationIssues: [],
-        serverHealth: null,
-        undoStack: [],
-        redoStack: [],
-        activeTab: "yaml",
-      });
+      set(projectActivationState(project));
       await get().loadBootstrap();
     } catch (error) {
       get().pushToast({
@@ -361,16 +361,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     invalidateYamlSyncState();
     try {
       const project = attachProjectRoot(await api.openProject({ project_id: projectId }));
-      set({
-        activeProject: project,
-        yamlDraft: documentYaml(project.document),
-        selectedNodeId: firstGraphNodeId(project.document),
-        validationIssues: [],
-        serverHealth: null,
-        undoStack: [],
-        redoStack: [],
-        activeTab: "yaml",
-      });
+      set(projectActivationState(project));
     } catch (error) {
       get().pushToast({
         tone: "error",
@@ -383,16 +374,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     invalidateYamlSyncState();
     try {
       const project = attachProjectRoot(await api.openProject({ path }));
-      set({
-        activeProject: project,
-        yamlDraft: documentYaml(project.document),
-        selectedNodeId: firstGraphNodeId(project.document),
-        validationIssues: [],
-        serverHealth: null,
-        undoStack: [],
-        redoStack: [],
-        activeTab: "yaml",
-      });
+      set(projectActivationState(project));
       await get().loadBootstrap();
     } catch (error) {
       get().pushToast({

@@ -21,7 +21,20 @@ from app.models import (
 )
 
 RECOGNIZED_OPTIONAL_SECTIONS = {"general", "eval", "memory", "retrievers", "embedders"}
-RECOGNIZED_TOP_LEVEL = {"workflow", "llms", "functions", *RECOGNIZED_OPTIONAL_SECTIONS}
+VISUAL_TOP_LEVEL_SECTIONS = {"workflow", "llms", "functions", *RECOGNIZED_OPTIONAL_SECTIONS}
+OFFICIAL_TOP_LEVEL_SECTIONS = {
+    *VISUAL_TOP_LEVEL_SECTIONS,
+    "function_groups",
+    "middleware",
+    "object_stores",
+    "optimizer",
+    "ttc_strategies",
+    "authentication",
+    "trainers",
+    "trainer_adapters",
+    "trajectory_builders",
+    "finetuning",
+}
 WORKFLOW_FIELDS = {
     "_type",
     "llm_name",
@@ -62,6 +75,10 @@ def _normalize_openai_api_key(llm_config: dict[str, Any]) -> dict[str, Any]:
 
     normalized.pop("api_key_var", None)
     return normalized
+
+
+def _normalize_tool_type(tool_config: dict[str, Any]) -> dict[str, Any]:
+    return deepcopy(tool_config)
 
 
 def _yaml() -> YAML:
@@ -232,7 +249,7 @@ def document_from_yaml(yaml_text: str, document_name: str | None = None) -> Work
     tool_section = _mapping(data.get("functions", {}))
     tool_ids_by_name: dict[str, str] = {}
     for index, (tool_name, tool_config_raw) in enumerate(tool_section.items(), start=1):
-        tool_config = _mapping(tool_config_raw)
+        tool_config = _normalize_tool_type(_mapping(tool_config_raw))
         config, advanced = _split_config(tool_config, TOOL_FIELDS | {"description"})
         tool_id = f"tool-{index}"
         tool_ids_by_name[str(tool_name)] = tool_id
@@ -301,17 +318,30 @@ def document_from_yaml(yaml_text: str, document_name: str | None = None) -> Work
         )
 
     for top_level_key, value in data.items():
-        if top_level_key in RECOGNIZED_TOP_LEVEL:
+        if top_level_key in VISUAL_TOP_LEVEL_SECTIONS:
             continue
+
+        is_official_source_only = top_level_key in OFFICIAL_TOP_LEVEL_SECTIONS
+        note = (
+            "This official NAT section is preserved in source mode because the visual editor "
+            "does not fully model it yet."
+            if is_official_source_only
+            else "This block is preserved in source mode because the visual editor does not fully model it."
+        )
         raw_blocks.append(
             RawYamlBlock(
                 id=f"raw-{top_level_key}",
                 title=f"{top_level_key} (source only)",
                 top_level_key=str(top_level_key),
                 yaml=_dump_yaml(CommentedMap({top_level_key: value})),
-                note="This block is preserved in source mode because the visual editor does not fully model it.",
+                note=note,
             )
         )
+
+    source_only_sections = [block.top_level_key for block in raw_blocks]
+    unsupported_sections = [
+        section for section in source_only_sections if section not in OFFICIAL_TOP_LEVEL_SECTIONS
+    ]
 
     document = WorkflowDocument(
         id="workflow-document",
@@ -326,7 +356,8 @@ def document_from_yaml(yaml_text: str, document_name: str | None = None) -> Work
         layout=LayoutState(positions=positions),
         source=SourceState(yaml=yaml_text, raw_blocks=raw_blocks),
         metadata={
-            "unsupported_sections": [block.top_level_key for block in raw_blocks],
+            "source_only_sections": source_only_sections,
+            "unsupported_sections": unsupported_sections,
         },
     )
     return document
@@ -340,7 +371,7 @@ def document_to_yaml(document: WorkflowDocument) -> str:
     else:
         data = CommentedMap()
 
-    for key in RECOGNIZED_TOP_LEVEL:
+    for key in VISUAL_TOP_LEVEL_SECTIONS:
         data.pop(key, None)
 
     ordered_nodes = _ordered_nodes(document)
@@ -403,7 +434,7 @@ def document_to_yaml(document: WorkflowDocument) -> str:
         if node.kind != NodeType.TOOL:
             continue
         entry = CommentedMap()
-        entry.update(deepcopy(node.config))
+        entry.update(_normalize_tool_type(node.config))
         entry.update(deepcopy(node.advanced_settings))
         if node.description and "description" not in entry:
             entry["description"] = node.description
@@ -429,7 +460,7 @@ def document_to_yaml(document: WorkflowDocument) -> str:
         if not isinstance(block_data, dict):
             raise ValueError(f"Raw block `{block.top_level_key}` must be a top-level mapping.")
         for key, value in block_data.items():
-            if key in RECOGNIZED_TOP_LEVEL and key not in modeled_sections:
+            if key in VISUAL_TOP_LEVEL_SECTIONS and key not in modeled_sections:
                 continue
             data[key] = value
 

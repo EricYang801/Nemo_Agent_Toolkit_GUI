@@ -44,8 +44,12 @@ def _append_unique(items: list[str], item: str) -> None:
         items.append(item)
 
 
+def _normalize_route(route: str) -> str:
+    return route if route.startswith("/") else f"/{route}"
+
+
 def _health_cache_key(request: ServerHealthRequest) -> tuple[str, str, tuple[tuple[str, str], ...]]:
-    route = request.route if request.route.startswith("/") else f"/{request.route}"
+    route = _normalize_route(request.route)
     base_url = request.base_url.rstrip("/")
     headers_key = tuple(sorted((request.headers or {}).items()))
     return base_url, route, headers_key
@@ -108,7 +112,7 @@ async def check_server_health(
             return cached
 
     base_url = request.base_url.rstrip("/")
-    route = request.route if request.route.startswith("/") else f"/{request.route}"
+    route = _normalize_route(request.route)
     if not base_url:
         return ServerHealthResponse(
             healthy=False,
@@ -205,7 +209,7 @@ async def check_server_health(
 
 
 async def _run_via_server(request: RunRequest, observer: LocalRunObserver) -> RunResult:
-    route = request.route if request.route.startswith("/") else f"/{request.route}"
+    route = _normalize_route(request.route)
     base_url = (request.base_url or "").rstrip("/")
     if not base_url:
         observer.on_warning("Server mode selected without a base URL.")
@@ -269,7 +273,7 @@ async def _run_via_server(request: RunRequest, observer: LocalRunObserver) -> Ru
 
 def _build_server_payload(request: RunRequest) -> dict[str, object]:
     payload = dict(request.additional_payload)
-    route = request.route if request.route.startswith("/") else f"/{request.route}"
+    route = _normalize_route(request.route)
 
     # Chat-completions style endpoints require messages; convert plain input automatically.
     if _is_messages_route(route) and "messages" not in payload:
@@ -296,7 +300,7 @@ def _build_server_payload(request: RunRequest) -> dict[str, object]:
 
 
 def _is_messages_route(route: str) -> bool:
-    normalized = route.rstrip("/")
+    normalized = _normalize_route(route).rstrip("/")
     return normalized in {
         "/v1/chat/completions",
         "/chat/completions",

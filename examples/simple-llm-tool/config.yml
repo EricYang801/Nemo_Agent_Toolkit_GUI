@@ -5,9 +5,20 @@ workflow:
     - current_datetime
     - calculator
   verbose: true
+  use_native_tool_calling: true
   description: Minimal NAT workflow with one llm and two tools.
   system_prompt: |
-    You are a concise operations assistant. Use the calculator when arithmetic matters.
+    You are a concise operations assistant.
+    Always use a tool before answering questions about:
+    - current date or time
+    - arithmetic or calculations
+
+    Tool use policy:
+    1. For date/time questions, call current_datetime first.
+    2. For math questions, call calculator first.
+    3. Never return tool-call JSON, arguments, or code as the final answer.
+    4. After tool execution, return only the final human-readable answer.
+
     Available tools:
     {tools}
     Tool names: {tool_names}
@@ -25,5 +36,5 @@ functions:
     _type: current_datetime
     description: Return the current date and time.
   calculator:
-    _type: calculator
+    _type: code_execution
     description: Evaluate arithmetic expressions.

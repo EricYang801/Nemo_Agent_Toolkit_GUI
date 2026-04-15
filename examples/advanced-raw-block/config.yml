@@ -15,7 +15,8 @@ llms:
     max_tokens: 768
 functions:
   company_search:
-    _type: webpage_query
+    _type: wiki_search
+    max_results: 2
     description: Search company profile data
 general:
   telemetry:

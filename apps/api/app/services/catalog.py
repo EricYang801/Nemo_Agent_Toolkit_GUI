@@ -55,8 +55,8 @@ def get_component_catalog() -> CatalogResponse:
                 description="Function or tool entry for the `functions` section.",
                 node_type=NodeType.TOOL,
                 defaults={
-                    "_type": "custom_tool",
-                    "description": "Tool description",
+                    "_type": "code_execution",
+                    "description": "Execute Python snippets in a sandboxed runtime.",
                 },
             ),
             ComponentDefinition(

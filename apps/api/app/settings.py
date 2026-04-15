@@ -4,37 +4,53 @@ import os
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
+from typing import Callable, TypeVar
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
+_T = TypeVar("_T")
 
 
-def _resolve_path(value: str | None, *, default: Path) -> Path:
-    if not value:
-        return default.resolve()
+def _parse_env(name: str, *, default: _T, parser: Callable[[str], _T]) -> _T:
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+    try:
+        return parser(raw)
+    except (TypeError, ValueError):
+        return default
 
+
+def _resolve_path(value: str) -> Path:
     candidate = Path(value).expanduser()
     if candidate.is_absolute():
         return candidate.resolve()
     return (REPO_ROOT / candidate).resolve()
 
 
-def _csv_list(value: str | None, *, default: tuple[str, ...]) -> tuple[str, ...]:
-    if not value:
-        return default
+def _path_env(name: str, *, default: Path) -> Path:
+    return _parse_env(name, default=default.resolve(), parser=_resolve_path)
 
+
+def _csv_list(value: str) -> tuple[str, ...]:
     values = tuple(item.strip() for item in value.split(",") if item.strip())
-    return values or default
+    if not values:
+        raise ValueError("empty csv list")
+    return values
+
+
+def _csv_env(name: str, *, default: tuple[str, ...]) -> tuple[str, ...]:
+    return _parse_env(name, default=default, parser=_csv_list)
+
+
+def _parse_non_negative_float(value: str) -> float:
+    parsed = float(value)
+    if parsed < 0:
+        raise ValueError("value must be non-negative")
+    return parsed
 
 
 def _float_env(name: str, *, default: float) -> float:
-    raw = os.getenv(name)
-    if raw is None:
-        return default
-    try:
-        parsed = float(raw)
-    except ValueError:
-        return default
-    return parsed if parsed >= 0 else default
+    return _parse_env(name, default=default, parser=_parse_non_negative_float)
 
 
 @dataclass(frozen=True)
@@ -58,16 +74,16 @@ class RuntimeSettings:
 
 @lru_cache(maxsize=1)
 def get_settings() -> RuntimeSettings:
-    workspace_root = _resolve_path(
-        os.getenv("NAT_EDITOR_WORKSPACE_DIR"),
+    workspace_root = _path_env(
+        "NAT_EDITOR_WORKSPACE_DIR",
         default=REPO_ROOT / "workspace" / "projects",
     )
-    examples_root = _resolve_path(
-        os.getenv("NAT_EDITOR_EXAMPLES_DIR"),
+    examples_root = _path_env(
+        "NAT_EDITOR_EXAMPLES_DIR",
         default=REPO_ROOT / "examples",
     )
-    recents_file = _resolve_path(
-        os.getenv("NAT_EDITOR_RECENTS_FILE"),
+    recents_file = _path_env(
+        "NAT_EDITOR_RECENTS_FILE",
         default=REPO_ROOT / "workspace" / "recent-projects.json",
     )
 
@@ -77,8 +93,8 @@ def get_settings() -> RuntimeSettings:
         examples_root=examples_root,
         recents_file=recents_file,
         default_nat_server=os.getenv("NAT_EDITOR_DEFAULT_NAT_SERVER", "http://localhost:8100"),
-        allowed_origins=_csv_list(
-            os.getenv("NAT_EDITOR_ALLOWED_ORIGINS"),
+        allowed_origins=_csv_env(
+            "NAT_EDITOR_ALLOWED_ORIGINS",
             default=("http://localhost:3000",),
         ),
         nat_binary=os.getenv("NAT_EDITOR_NAT_BINARY") or None,

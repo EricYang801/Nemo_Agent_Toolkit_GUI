@@ -35,7 +35,7 @@ describe("syncRootReferences", () => {
             id: "tool-search",
             name: "search_docs",
             kind: "tool",
-            config: { _type: "custom_tool" },
+            config: { _type: "code_execution" },
             advanced_settings: {},
             metadata: {},
           },
@@ -80,7 +80,7 @@ describe("createNodeFromComponent", () => {
       category: "Tools",
       description: "Tool description",
       node_type: "tool",
-      defaults: { _type: "custom_tool", timeout: 30 },
+      defaults: { _type: "code_execution", timeout: 30 },
     };
 
     const { node } = createNodeFromComponent(
@@ -94,7 +94,7 @@ describe("createNodeFromComponent", () => {
     expect(node.kind).toBe("tool");
     expect(node.name).toBe("tool_1");
     expect(node.metadata.origin_section).toBe("functions");
-    expect(node.config._type).toBe("custom_tool");
+    expect(node.config._type).toBe("code_execution");
   });
 
   it("uses origin section as config-block default name", () => {

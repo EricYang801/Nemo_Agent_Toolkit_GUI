@@ -50,8 +50,8 @@ export const fallbackCatalog: ComponentDefinition[] = [
     description: "Function definition for the functions section.",
     node_type: "tool",
     defaults: {
-      _type: "custom_tool",
-      description: "Tool description",
+      _type: "code_execution",
+      description: "Execute Python snippets in a sandboxed runtime.",
     },
   },
   {

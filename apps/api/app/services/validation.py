@@ -1,18 +1,120 @@
 from __future__ import annotations
 
 from collections import Counter
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, Callable
 
 from ruamel.yaml.error import MarkedYAMLError
 
 from app.models import IssueSeverity, NodeType, ValidationIssue, WorkflowDocument
 from app.services.workflow_codec import document_from_yaml, document_to_yaml
 
-RECOGNIZED_OPTIONAL_SECTIONS = {"general", "eval", "memory", "retrievers", "embedders"}
-
 
 def _is_mapping(value: Any) -> bool:
     return isinstance(value, dict)
+
+
+def _is_string(value: Any) -> bool:
+    return isinstance(value, str)
+
+
+def _is_boolean(value: Any) -> bool:
+    return isinstance(value, bool)
+
+
+def _is_number(value: Any) -> bool:
+    return isinstance(value, (int, float))
+
+
+def _is_list_of_strings(value: Any) -> bool:
+    return isinstance(value, list) and all(isinstance(item, str) for item in value)
+
+
+@dataclass(frozen=True)
+class _OptionalFieldRule:
+    expected: str
+    validator: Callable[[Any], bool]
+    children: dict[str, "_OptionalFieldRule"] | None = None
+    validate_on_none: bool = False
+
+
+OPTIONAL_SECTION_RULES: dict[str, dict[str, _OptionalFieldRule]] = {
+    "general": {
+        "telemetry": _OptionalFieldRule(
+            expected="an object",
+            validator=_is_mapping,
+            children={
+                "tracing": _OptionalFieldRule(
+                    expected="an object",
+                    validator=_is_mapping,
+                    children={
+                        "phoenix": _OptionalFieldRule(
+                            expected="an object",
+                            validator=_is_mapping,
+                            children={
+                                "_type": _OptionalFieldRule(
+                                    expected="a string",
+                                    validator=_is_string,
+                                    validate_on_none=True,
+                                ),
+                                "endpoint": _OptionalFieldRule(
+                                    expected="a string",
+                                    validator=_is_string,
+                                    validate_on_none=True,
+                                ),
+                                "project": _OptionalFieldRule(
+                                    expected="a string",
+                                    validator=_is_string,
+                                    validate_on_none=True,
+                                ),
+                            },
+                        )
+                    },
+                )
+            },
+        )
+    },
+    "eval": {
+        "enabled": _OptionalFieldRule(expected="a boolean", validator=_is_boolean),
+        "metrics": _OptionalFieldRule(expected="a list of strings", validator=_is_list_of_strings),
+        "sample_size": _OptionalFieldRule(expected="a number", validator=_is_number),
+    },
+    "memory": {
+        "enabled": _OptionalFieldRule(expected="a boolean", validator=_is_boolean),
+        "provider": _OptionalFieldRule(expected="a string", validator=_is_string),
+        "max_turns": _OptionalFieldRule(expected="a number", validator=_is_number),
+    },
+    "retrievers": {
+        "default": _OptionalFieldRule(
+            expected="an object",
+            validator=_is_mapping,
+            children={
+                "_type": _OptionalFieldRule(
+                    expected="a string",
+                    validator=_is_string,
+                    validate_on_none=True,
+                ),
+                "top_k": _OptionalFieldRule(expected="a number", validator=_is_number),
+            },
+        )
+    },
+    "embedders": {
+        "default": _OptionalFieldRule(
+            expected="an object",
+            validator=_is_mapping,
+            children={
+                "_type": _OptionalFieldRule(
+                    expected="a string",
+                    validator=_is_string,
+                    validate_on_none=True,
+                ),
+                "dimensions": _OptionalFieldRule(expected="a number", validator=_is_number),
+            },
+        )
+    },
+}
+
+RECOGNIZED_OPTIONAL_SECTIONS = set(OPTIONAL_SECTION_RULES)
 
 
 def _add_optional_type_issue(
@@ -34,174 +136,67 @@ def _add_optional_type_issue(
     )
 
 
+def _validate_optional_field_rule(
+    issues: list[ValidationIssue],
+    *,
+    section: str,
+    field_name: str,
+    field_path: str,
+    payload: dict[str, Any],
+    rule: _OptionalFieldRule,
+    node_id: str,
+) -> None:
+    if field_name not in payload:
+        return
+
+    value = payload[field_name]
+    if value is None and not rule.validate_on_none:
+        return
+
+    if not rule.validator(value):
+        _add_optional_type_issue(
+            issues,
+            section=section,
+            key=field_path,
+            expected=rule.expected,
+            node_id=node_id,
+        )
+        return
+
+    if not rule.children or not _is_mapping(value):
+        return
+
+    for child_name, child_rule in rule.children.items():
+        _validate_optional_field_rule(
+            issues,
+            section=section,
+            field_name=child_name,
+            field_path=f"{field_path}.{child_name}",
+            payload=value,
+            rule=child_rule,
+            node_id=node_id,
+        )
+
+
 def _validate_optional_config_block(
     section: str, payload: dict[str, Any], node_id: str
 ) -> list[ValidationIssue]:
     issues: list[ValidationIssue] = []
 
-    if section == "general":
-        telemetry = payload.get("telemetry")
-        if telemetry is not None and not _is_mapping(telemetry):
-            _add_optional_type_issue(
-                issues,
-                section=section,
-                key="telemetry",
-                expected="an object",
-                node_id=node_id,
-            )
-            return issues
-
-        tracing = telemetry.get("tracing") if _is_mapping(telemetry) else None
-        if tracing is not None and not _is_mapping(tracing):
-            _add_optional_type_issue(
-                issues,
-                section=section,
-                key="telemetry.tracing",
-                expected="an object",
-                node_id=node_id,
-            )
-            return issues
-
-        phoenix = tracing.get("phoenix") if _is_mapping(tracing) else None
-        if phoenix is not None and not _is_mapping(phoenix):
-            _add_optional_type_issue(
-                issues,
-                section=section,
-                key="telemetry.tracing.phoenix",
-                expected="an object",
-                node_id=node_id,
-            )
-            return issues
-
-        if _is_mapping(phoenix):
-            if "_type" in phoenix and not isinstance(phoenix.get("_type"), str):
-                _add_optional_type_issue(
-                    issues,
-                    section=section,
-                    key="telemetry.tracing.phoenix._type",
-                    expected="a string",
-                    node_id=node_id,
-                )
-            if "endpoint" in phoenix and not isinstance(phoenix.get("endpoint"), str):
-                _add_optional_type_issue(
-                    issues,
-                    section=section,
-                    key="telemetry.tracing.phoenix.endpoint",
-                    expected="a string",
-                    node_id=node_id,
-                )
-            if "project" in phoenix and not isinstance(phoenix.get("project"), str):
-                _add_optional_type_issue(
-                    issues,
-                    section=section,
-                    key="telemetry.tracing.phoenix.project",
-                    expected="a string",
-                    node_id=node_id,
-                )
-
+    section_rules = OPTIONAL_SECTION_RULES.get(section)
+    if section_rules is None:
         return issues
 
-    if section == "eval":
-        enabled = payload.get("enabled")
-        if enabled is not None and not isinstance(enabled, bool):
-            _add_optional_type_issue(
-                issues,
-                section=section,
-                key="enabled",
-                expected="a boolean",
-                node_id=node_id,
-            )
-
-        metrics = payload.get("metrics")
-        if metrics is not None:
-            if not isinstance(metrics, list) or not all(isinstance(item, str) for item in metrics):
-                _add_optional_type_issue(
-                    issues,
-                    section=section,
-                    key="metrics",
-                    expected="a list of strings",
-                    node_id=node_id,
-                )
-
-        sample_size = payload.get("sample_size")
-        if sample_size is not None and not isinstance(sample_size, (int, float)):
-            _add_optional_type_issue(
-                issues,
-                section=section,
-                key="sample_size",
-                expected="a number",
-                node_id=node_id,
-            )
-
-        return issues
-
-    if section == "memory":
-        enabled = payload.get("enabled")
-        if enabled is not None and not isinstance(enabled, bool):
-            _add_optional_type_issue(
-                issues,
-                section=section,
-                key="enabled",
-                expected="a boolean",
-                node_id=node_id,
-            )
-
-        provider = payload.get("provider")
-        if provider is not None and not isinstance(provider, str):
-            _add_optional_type_issue(
-                issues,
-                section=section,
-                key="provider",
-                expected="a string",
-                node_id=node_id,
-            )
-
-        max_turns = payload.get("max_turns")
-        if max_turns is not None and not isinstance(max_turns, (int, float)):
-            _add_optional_type_issue(
-                issues,
-                section=section,
-                key="max_turns",
-                expected="a number",
-                node_id=node_id,
-            )
-
-        return issues
-
-    if section in {"retrievers", "embedders"}:
-        default = payload.get("default")
-        if default is not None and not _is_mapping(default):
-            _add_optional_type_issue(
-                issues,
-                section=section,
-                key="default",
-                expected="an object",
-                node_id=node_id,
-            )
-            return issues
-
-        if _is_mapping(default):
-            if "_type" in default and not isinstance(default.get("_type"), str):
-                _add_optional_type_issue(
-                    issues,
-                    section=section,
-                    key="default._type",
-                    expected="a string",
-                    node_id=node_id,
-                )
-
-            numeric_key = "top_k" if section == "retrievers" else "dimensions"
-            numeric_value = default.get(numeric_key)
-            if numeric_value is not None and not isinstance(numeric_value, (int, float)):
-                _add_optional_type_issue(
-                    issues,
-                    section=section,
-                    key=f"default.{numeric_key}",
-                    expected="a number",
-                    node_id=node_id,
-                )
-
-        return issues
+    for field_name, field_rule in section_rules.items():
+        _validate_optional_field_rule(
+            issues,
+            section=section,
+            field_name=field_name,
+            field_path=field_name,
+            payload=payload,
+            rule=field_rule,
+            node_id=node_id,
+        )
 
     return issues
 

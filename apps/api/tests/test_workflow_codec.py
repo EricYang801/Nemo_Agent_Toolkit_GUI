@@ -17,11 +17,25 @@ llms:
     temperature: 0.2
 functions:
   calculator:
-    _type: calculator
+    _type: code_execution
     description: Basic arithmetic helper
 custom_security:
   sandbox_profile:
     enabled: true
+"""
+
+OFFICIAL_SOURCE_ONLY_YAML = """
+workflow:
+  _type: react_agent
+  llm_name: support_llm
+llms:
+  support_llm:
+    _type: nim
+    model_name: meta/llama-3.1-70b-instruct
+middleware:
+  timeout_guard:
+    _type: timeout
+    timeout_seconds: 8
 """
 
 
@@ -37,6 +51,18 @@ def test_export_contains_sections():
     assert "workflow:" in rendered
     assert "llms:" in rendered
     assert "functions:" in rendered
+
+
+def test_official_source_only_section_is_preserved_through_roundtrip():
+    document = document_from_yaml(OFFICIAL_SOURCE_ONLY_YAML, "Source Only")
+
+    assert "middleware" in [block.top_level_key for block in document.source.raw_blocks]
+    assert "middleware" in document.metadata.get("source_only_sections", [])
+    assert "middleware" not in document.metadata.get("unsupported_sections", [])
+
+    rendered = document_to_yaml(document)
+    assert "middleware:" in rendered
+    assert "_type: timeout" in rendered
 
 
 def test_groq_openai_fields_stay_in_llm_config():
